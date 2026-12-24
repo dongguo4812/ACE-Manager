@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [ValidateSet("Setup", "Doctor")]
+    [ValidateSet("Setup", "Doctor", "Dev", "Build", "Test")]
     [string]$Mode = "Setup"
 )
 
@@ -71,7 +71,7 @@ try {
         throw "当前初始化脚本仅支持 Windows x64。"
     }
 
-    if ($Mode -eq "Setup") {
+    if ($Mode -ne "Doctor") {
         New-Item -ItemType Directory -Force -Path $ToolsRoot, $BinRoot, $DownloadRoot | Out-Null
         Install-Go
         Install-Node
@@ -130,6 +130,22 @@ try {
 
     Write-Step "初始化完成。Go、Node.js、npm、Task 与缓存均位于项目 .tools 目录；未修改系统 PATH 或全局安装。"
     Write-Step "首次初始化生成的 go.sum 与 frontend/package-lock.json 应提交到版本库，以便后续严格复现。"
+
+    switch ($Mode) {
+        "Dev" {
+            Write-Step "启动 Wails 开发环境..."
+            Invoke-Checked (Join-Path $GoRoot "bin\\go.exe") @("run", "github.com/wailsapp/wails/v3/cmd/wails3@v$($Manifest.tools.wails)", "dev", "-config", "./build/config.yml", "-port", "9245")
+        }
+        "Build" {
+            Write-Step "构建 Windows 桌面应用..."
+            Invoke-Checked (Join-Path $BinRoot "task.exe") @("windows:build")
+        }
+        "Test" {
+            Write-Step "运行 Go 自动化测试..."
+            $env:CGO_ENABLED = "0"
+            Invoke-Checked (Join-Path $GoRoot "bin\\go.exe") @("test", "./...")
+        }
+    }
 }
 catch {
     Write-Error $_
