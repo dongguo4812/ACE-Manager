@@ -92,7 +92,7 @@ func RunHelperMode() error {
 	}
 	var conn net.Conn
 	var err error
-	deadline := time.Now().Add(30 * time.Second)
+	deadline := time.Now().Add(5 * time.Minute)
 	for time.Now().Before(deadline) {
 		conn, err = net.DialTimeout("tcp", address, time.Second)
 		if err == nil {
@@ -168,6 +168,19 @@ func serveHelper(conn net.Conn) error {
 				monitor.Stop()
 				monitor = nil
 			}
+		case "priority_read":
+			if req.PID == 0 {
+				res.OK = false
+				res.Error = "进程 PID 无效"
+				break
+			}
+			state, readErr := perfmeasure.ReadPriority(req.PID)
+			if readErr != nil {
+				res.OK = false
+				res.Error = readErr.Error()
+			} else {
+				res.Priority = &state
+			}
 		case "priority_set":
 			if req.PID == 0 || req.CreationTime == 0 {
 				res.OK = false
@@ -209,7 +222,7 @@ func ensureHelper() (*connection, error) {
 	}
 	defer listener.Close()
 	if tcp, ok := listener.(*net.TCPListener); ok {
-		_ = tcp.SetDeadline(time.Now().Add(35 * time.Second))
+		_ = tcp.SetDeadline(time.Now().Add(5 * time.Minute))
 	}
 	random := make([]byte, 32)
 	if _, err := rand.Read(random); err != nil {
@@ -273,20 +286,16 @@ func invoke(req request) (response, error) {
 		return response{}, err
 	}
 	res, err := c.call(req)
-	if err == nil {
-		return res, nil
+	if err != nil {
+		shared.mu.Lock()
+		if shared.c == c {
+			shared.c = nil
+			_ = c.conn.Close()
+		}
+		shared.mu.Unlock()
+		return response{}, fmt.Errorf("管理员辅助进程连接中断；下一次需要管理员功能时将重新请求授权: %w", err)
 	}
-	shared.mu.Lock()
-	if shared.c == c {
-		shared.c = nil
-		_ = c.conn.Close()
-	}
-	shared.mu.Unlock()
-	c, retryErr := ensureHelper()
-	if retryErr != nil {
-		return response{}, fmt.Errorf("管理员辅助进程连接中断，重新授权失败: %w", retryErr)
-	}
-	return c.call(req)
+	return res, nil
 }
 
 func (c *connection) call(req request) (response, error) {
@@ -370,6 +379,21 @@ func invokeWithoutRetry(req request) error {
 	}
 	_, err := c.call(req)
 	return err
+}
+
+// ReadPriority 通过管理员辅助进程读取目标进程身份和优先级。
+func ReadPriority(pid uint32) (perfmeasure.PriorityState, error) {
+	res, err := invoke(request{Command: "priority_read", PID: pid})
+	if err != nil {
+		return perfmeasure.PriorityState{}, err
+	}
+	if !res.OK {
+		return perfmeasure.PriorityState{}, errors.New(res.Error)
+	}
+	if res.Priority == nil {
+		return perfmeasure.PriorityState{}, fmt.Errorf("管理员辅助进程未返回优先级状态")
+	}
+	return *res.Priority, nil
 }
 
 // SetPriorityClass 将优先级修改请求发送给当前会话复用的管理员辅助进程。
