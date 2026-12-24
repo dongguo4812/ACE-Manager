@@ -4,13 +4,16 @@ includes:
   common: ../Taskfile.yml
 
 tasks:
+  generate:syso:
+    summary: 生成包含 Windows UAC 管理员权限清单的 Go 资源文件
+    cmds:
+      - go run github.com/wailsapp/wails/v3/cmd/wails3@v3.2.0 generate syso -arch amd64 -manifest build/windows/wails.exe.manifest -out wails_windows_amd64.syso
+
   build:
     summary: Build ACE Manager for Windows
     deps:
       - task: common:build:frontend
-        vars:
-          BUILD_FLAGS: "-buildvcs=false"
-          PRODUCTION: '{{.PRODUCTION | default "false"}}'
+      - task: generate:syso
     cmds:
       - powershell -NoProfile -Command "New-Item -ItemType Directory -Force -Path '{{.BIN_DIR}}' | Out-Null"
       - go build {{.BUILD_FLAGS}} -o {{.BIN_DIR}}/{{.APP_NAME}}.exe .
