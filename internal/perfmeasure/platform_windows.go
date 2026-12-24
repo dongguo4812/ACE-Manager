@@ -4,6 +4,7 @@ package perfmeasure
 
 import (
  "fmt"
+ "strings"
  "syscall"
  "time"
  "unsafe"
@@ -57,6 +58,44 @@ func capturePlatform(pid uint32)(Sample,error){
  var processMask,systemMask uintptr
  affinityOK,_,_:=procGetProcessAffinityMask.Call(handle,uintptr(unsafe.Pointer(&processMask)),uintptr(unsafe.Pointer(&systemMask)))
  return Sample{PID:pid,CapturedAt:time.Now(),CreationTime100ns:filetimeValue(creation),CPUTime100ns:cpu,ReadBytes:counters.ReadTransferCount,WriteBytes:counters.WriteTransferCount,ReadOperations:counters.ReadOperationCount,WriteOperations:counters.WriteOperationCount,AffinityMask:uint64(processMask),SystemAffinityMask:uint64(systemMask),AffinityAvailable:affinityOK!=0},nil
+}
+
+
+var (
+ procCreateToolhelp32Snapshot = kernel32.NewProc("CreateToolhelp32Snapshot")
+ procProcess32FirstW = kernel32.NewProc("Process32FirstW")
+ procProcess32NextW = kernel32.NewProc("Process32NextW")
+)
+
+type processEntry32W struct {
+ Size uint32
+ Usage uint32
+ ProcessID uint32
+ DefaultHeapID uintptr
+ ModuleID uint32
+ Threads uint32
+ ParentProcessID uint32
+ BasePriority int32
+ Flags uint32
+ ExeFile [260]uint16
+}
+
+// ProcessExists 通过系统进程快照确认 PID 和映像名是否仍匹配。
+// 不打开目标进程句柄，因此不会把受保护进程的 Access Denied 误判为进程退出。
+func ProcessExists(pid uint32, processName string) (bool, error) {
+ snapshot, _, callErr := procCreateToolhelp32Snapshot.Call(0x00000002, 0)
+ if snapshot == ^uintptr(0) { return false, fmt.Errorf("枚举系统进程失败: %w", callErr) }
+ defer procCloseHandle.Call(snapshot)
+ entry := processEntry32W{Size:uint32(unsafe.Sizeof(processEntry32W{}))}
+ ok, _, callErr := procProcess32FirstW.Call(snapshot, uintptr(unsafe.Pointer(&entry)))
+ if ok == 0 { return false, fmt.Errorf("读取系统进程快照失败: %w", callErr) }
+ for {
+  if entry.ProcessID == pid && strings.EqualFold(syscall.UTF16ToString(entry.ExeFile[:]), processName) { return true, nil }
+  entry = processEntry32W{Size:uint32(unsafe.Sizeof(processEntry32W{}))}
+  ok, _, _ = procProcess32NextW.Call(snapshot, uintptr(unsafe.Pointer(&entry)))
+  if ok == 0 { break }
+ }
+ return false, nil
 }
 
 func filetimeValue(value filetime)uint64{return uint64(value.High)<<32|uint64(value.Low)}
