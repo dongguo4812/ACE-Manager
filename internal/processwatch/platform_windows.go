@@ -136,12 +136,11 @@ func startPlatformMonitor(ctx context.Context, onEvent func(Event), onError func
 
 	done := make(chan struct{})
 	stderrDone := make(chan struct{})
+	var stderrText string
 	go func() {
 		defer close(stderrDone)
 		data, _ := io.ReadAll(stderr)
-		if len(data) > 0 && ctx.Err() == nil && onError != nil {
-			onError(fmt.Errorf("WMI 监听器输出错误: %s", strings.TrimSpace(string(data))))
-		}
+		stderrText = strings.TrimSpace(string(data))
 	}()
 	go func() {
 		defer close(done)
@@ -158,7 +157,12 @@ func startPlatformMonitor(ctx context.Context, onEvent func(Event), onError func
 		waitErr := cmd.Wait()
 		<-stderrDone
 		if ctx.Err() == nil && onError != nil {
-			if scanErr := scanner.Err(); scanErr != nil { onError(fmt.Errorf("读取 WMI 事件失败: %w", scanErr)) } else if waitErr != nil { onError(fmt.Errorf("WMI 监听器退出: %w", waitErr)) } else { onError(fmt.Errorf("WMI 监听器意外结束")) }
+			var details []string
+			if scanErr := scanner.Err(); scanErr != nil { details = append(details, fmt.Sprintf("读取 WMI 事件失败: %v", scanErr)) }
+			if waitErr != nil { details = append(details, fmt.Sprintf("WMI 监听器退出: %v", waitErr)) }
+			if stderrText != "" { details = append(details, "PowerShell 错误输出: "+stderrText) }
+			if len(details) == 0 { details = append(details, "WMI 监听器意外结束") }
+			onError(fmt.Errorf("%s", strings.Join(details, "；")))
 		}
 	}()
 	return func() {
