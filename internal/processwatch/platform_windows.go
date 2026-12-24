@@ -9,7 +9,10 @@ import (
 	"encoding/binary"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
+	"path/filepath"
+	"time"
 	"strings"
 	"syscall"
 )
@@ -21,10 +24,14 @@ $ErrorActionPreference = 'Stop'
 $startId = 'ACEManager.ProcessStart'
 $stopId = 'ACEManager.ProcessStop'
 $cache = @{}
+$stopFile = $args[0]
 Register-WmiEvent -Query 'SELECT * FROM Win32_ProcessStartTrace' -SourceIdentifier $startId | Out-Null
 Register-WmiEvent -Query 'SELECT * FROM Win32_ProcessStopTrace' -SourceIdentifier $stopId | Out-Null
+[pscustomobject]@{ type = 'ready'; processName = 'ACE-WMI'; processId = [uint32]$PID; parentProcessId = [uint32]0; executablePath = ''; timestamp = [DateTime]::UtcNow.ToString('o') } | ConvertTo-Json -Compress | ForEach-Object { [Console]::Out.WriteLine($_) }
+[Console]::Out.Flush()
 try {
   while ($true) {
+    if (Test-Path -LiteralPath $stopFile) { break }
     $evt = Wait-Event -Timeout 1
     if ($null -eq $evt) { continue }
     try {
@@ -72,7 +79,12 @@ try {
 func startPlatformMonitor(ctx context.Context, onEvent func(Event), onError func(error)) (func(), error) {
 	encoded, err := encodePowerShell(watcherScript)
 	if err != nil { return nil, fmt.Errorf("编码 WMI 监听脚本失败: %w", err) }
-	cmd := exec.CommandContext(ctx, "powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded)
+	stopHandle, err := os.CreateTemp("", "ace-manager-wmi-stop-*.flag")
+	if err != nil { return nil, fmt.Errorf("创建监听停止标记失败: %w", err) }
+	stopPath := filepath.Clean(stopHandle.Name())
+	if err := stopHandle.Close(); err != nil { _ = os.Remove(stopPath); return nil, fmt.Errorf("关闭监听停止标记失败: %w", err) }
+	if err := os.Remove(stopPath); err != nil { return nil, fmt.Errorf("初始化监听停止标记失败: %w", err) }
+	cmd := exec.Command("powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded, stopPath)
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: noWindow}
 	stdout, err := cmd.StdoutPipe()
 	if err != nil { return nil, fmt.Errorf("创建进程监听输出管道失败: %w", err) }
@@ -105,8 +117,14 @@ func startPlatformMonitor(ctx context.Context, onEvent func(Event), onError func
 		}
 	}()
 	return func() {
-		_ = cmd.Process.Kill()
-		<-done
+		_ = os.WriteFile(stopPath, []byte("stop"), 0600)
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			_ = cmd.Process.Kill()
+			<-done
+		}
+		_ = os.Remove(stopPath)
 	}, nil
 }
 
