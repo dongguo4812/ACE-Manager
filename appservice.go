@@ -282,26 +282,42 @@ func(s *AppService)ApplyACEProcessPriority(pid uint32)error{
 
 // restorePriorityLocked 只在进程身份未变且当前值仍是本工具设置值时恢复，避免覆盖其他程序的后续修改。
 func(s *AppService)restorePriorityLocked(pid uint32)error{
- record,ok:=s.priorityRestore[pid]
- if !ok{return nil}
- state,err:=perfmeasure.ReadPriority(pid)
- if err!=nil{return fmt.Errorf("读取待恢复进程优先级失败，恢复记录将保留以便下次重试: %w",err)}
- if state.CreationTime100ns!=record.CreationTime100ns{
-  delete(s.priorityRestore,pid)
-  _ = s.persistPriorityRecordsLocked()
-  s.logger.Warn("跳过优先级恢复：PID 已被其他进程复用","pid",pid)
-  return nil
- }
- if state.PriorityClass==record.AppliedPriority{
-  if err=elevation.RestorePriorityClass(pid,record.CreationTime100ns,record.OriginalPriority);err!=nil{return err}
- }else{
-  s.logger.Warn("跳过优先级恢复：当前值已被外部修改","pid",pid,"current_priority",state.PriorityClass)
- }
- delete(s.priorityRestore,pid)
- if err=s.persistPriorityRecordsLocked();err!=nil{return err}
- s.logger.Info("ACE 进程优先级恢复处理完成","pid",pid,"process_name",record.ProcessName)
- return nil
+	return s.restorePriorityLockedWithMode(pid, false)
 }
+
+func(s *AppService)restorePriorityLockedWithMode(pid uint32, noPrompt bool)error{
+	record,ok:=s.priorityRestore[pid]
+	if !ok{return nil}
+	var state perfmeasure.PriorityState
+	var err error
+	if noPrompt {
+		state,err=elevation.ReadPriorityIfConnected(pid)
+	} else {
+		state,err=elevation.ReadPriority(pid)
+	}
+	if err!=nil{return fmt.Errorf("读取待恢复进程优先级失败，恢复记录将保留以便下次重试: %w",err)}
+	if state.CreationTime100ns!=record.CreationTime100ns{
+		delete(s.priorityRestore,pid)
+		_ = s.persistPriorityRecordsLocked()
+		s.logger.Warn("跳过优先级恢复：PID 已被其他进程复用","pid",pid)
+		return nil
+	}
+	if state.PriorityClass==record.AppliedPriority{
+		if noPrompt {
+			err=elevation.RestorePriorityClass(pid,record.CreationTime100ns,record.OriginalPriority)
+		} else {
+			err=elevation.SetPriorityClass(pid,record.CreationTime100ns,record.OriginalPriority)
+		}
+		if err!=nil{return err}
+	}else{
+		s.logger.Warn("跳过优先级恢复：当前值已被外部修改","pid",pid,"current_priority",state.PriorityClass)
+	}
+	delete(s.priorityRestore,pid)
+	if err=s.persistPriorityRecordsLocked();err!=nil{return err}
+	s.logger.Info("ACE 进程优先级恢复处理完成","pid",pid,"process_name",record.ProcessName)
+	return nil
+}
+
 
 func(s *AppService)RestoreACEProcessPriority(pid uint32)error{
  s.priorityMu.Lock()
@@ -313,7 +329,7 @@ func(s *AppService)restoreAllACEProcessPriorities()error{
  s.priorityMu.Lock()
  defer s.priorityMu.Unlock()
  var firstErr error
- for pid:=range s.priorityRestore{if err:=s.restorePriorityLocked(pid);err!=nil&&firstErr==nil{firstErr=err}}
+ for pid:=range s.priorityRestore{if err:=s.restorePriorityLockedWithMode(pid,true);err!=nil&&firstErr==nil{firstErr=err}}
  return firstErr
 }
 
