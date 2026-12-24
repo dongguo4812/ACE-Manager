@@ -148,8 +148,46 @@ try {
         $ManifestTime = (Get-Item -LiteralPath (Join-Path $FrontendRoot "package.json")).LastWriteTimeUtc
         $InstalledTime = (Get-Item -LiteralPath $InstalledLock).LastWriteTimeUtc
         if ($InstalledTime -ge $LockTime -and $InstalledTime -ge $ManifestTime) {
-            & $NpmCmd ls --depth=0 --no-audit
-            $InstallFrontend = ($LASTEXITCODE -ne 0)
+            # npm ls 的退出码在空 node_modules 等异常状态下不足以单独证明依赖完整。
+            # 同时核对 package.json 声明的所有顶层依赖确实存在于 npm ls 结果中。
+            $PackageManifest = Get-Content -LiteralPath (Join-Path $FrontendRoot "package.json") -Raw -Encoding UTF8 | ConvertFrom-Json
+            $ExpectedPackages = @()
+            foreach ($SectionName in @("dependencies", "devDependencies")) {
+                $DeclaredPackages = $PackageManifest.$SectionName
+                if ($null -ne $DeclaredPackages) {
+                    foreach ($DeclaredPackage in $DeclaredPackages.PSObject.Properties) {
+                        $ExpectedPackages += $DeclaredPackage.Name
+                    }
+                }
+            }
+
+            $NpmListOutput = (& $NpmCmd ls --depth=0 --json --no-audit 2>$null | Out-String)
+            $NpmListExitCode = $LASTEXITCODE
+            $NpmListJson = $null
+            if ($NpmListExitCode -eq 0 -and -not [string]::IsNullOrWhiteSpace($NpmListOutput)) {
+                try { $NpmListJson = $NpmListOutput | ConvertFrom-Json -ErrorAction Stop }
+                catch { $NpmListJson = $null }
+            }
+
+            $DependenciesComplete = ($null -ne $NpmListJson -and $null -ne $NpmListJson.dependencies)
+            if ($DependenciesComplete) {
+                foreach ($PackageName in $ExpectedPackages) {
+                    $InstalledPackage = $NpmListJson.dependencies.PSObject.Properties |
+                        Where-Object { $_.Name -eq $PackageName } |
+                        Select-Object -First 1
+                    if ($null -eq $InstalledPackage -or
+                        [string]::IsNullOrWhiteSpace([string]$InstalledPackage.Value.version) -or
+                        $InstalledPackage.Value.missing -or
+                        $InstalledPackage.Value.invalid) {
+                        $DependenciesComplete = $false
+                        break
+                    }
+                }
+            }
+            $InstallFrontend = -not $DependenciesComplete
+            if ($InstallFrontend) {
+                Write-Step "检测到前端依赖缺失或不完整（npm ls 退出码：$NpmListExitCode），将重新安装。"
+            }
         }
     }
 
@@ -188,8 +226,12 @@ try {
         }
     }
 
-    Write-Step "生成 Wails 3.2.0 前端绑定..."
-    Invoke-Checked $GoExe @("run", "github.com/wailsapp/wails/v3/cmd/wails3@v$($Manifest.recommendedVersions.wails)", "generate", "bindings", "-ts", "-clean=true")
+    $WailsVersion = $Manifest.recommendedVersions.wails
+    $GoModuleCache = (& $GoExe env GOMODCACHE).Trim()
+    Write-Step "开始生成 Wails $WailsVersion 前端绑定..."
+    Write-Step "Go 模块缓存：$GoModuleCache"
+    Write-Step "首次执行会下载并编译 Wails CLI；正在输出 Go 详细执行进度（-x）。"
+    Invoke-Checked $GoExe @("run", "-x", "github.com/wailsapp/wails/v3/cmd/wails3@v$WailsVersion", "generate", "bindings", "-ts", "-clean=true")
 
     Write-Step "初始化完成。Go、Node.js、npm 复用系统已有安装；仅 Task（系统缺少时）和缓存使用 .tools 目录。"
     Write-Step "首次初始化生成的 go.sum 与 frontend/package-lock.json 应提交到版本库，以便后续严格复现。"
