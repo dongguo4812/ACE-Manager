@@ -1,37 +1,39 @@
-# ACE Manager architecture
+# ACE Manager 架构说明
 
-## Current boundary
+## 当前边界
 
-The first desktop milestone establishes the Wails shell, application service boundary, settings persistence, and one unified daily log. The existing CLI scanner and WMI watcher remain separate until they are integrated with cancellation, application lifecycle, and structured event handling.
+第一个桌面开发阶段用于建立 Wails 桌面框架、应用服务边界、设置持久化和统一的按日轮换日志。现有命令行扫描器和 WMI 观察器暂时独立运行；只有在明确应用生命周期管理、取消机制和结构化事件处理方式后，才考虑将它们接入桌面应用。
 
-## Technology decisions and references
+## 技术决策与参考项目
 
-- Desktop shell: Wails v3.2.0 official Vue + TypeScript + Vite template. Go owns system integration and application services; Vue owns presentation.
-- ACE behavior research: LeaguePal is an Electron + Vue project. Its process watcher, ACE path configuration, and monitoring UI are useful references, but its process-priority and affinity assumptions are not copied.
-- Launch sequence research: game.launcher.iWonder is archived. Its launcher scripts and explicit WeGame warning are historical evidence only, not a supported implementation to reproduce.
-- Existing prototype: cmd/ace-manager remains a CLI entry for scanner and process observation; the Wails application has its own main.go entry point.
+- **桌面框架：** 使用 Wails v3.2.0 官方 Vue、TypeScript、Vite 模板。Go 负责系统集成和应用服务，Vue 负责界面展示。
+- **ACE 行为研究：** LeaguePal 是 Electron + Vue 项目。其进程观察、ACE 路径配置和监控界面可作为参考，但不照搬其中的进程优先级和 CPU 亲和性假设。
+- **启动顺序研究：** game.launcher.iWonder 已归档。其启动脚本及明确提示的 WeGame 兼容性警告仅作为历史证据，不视为当前受支持的实现方案。
+- **现有原型：** cmd/ace-manager 继续作为扫描和进程观察的命令行入口；Wails 桌面应用使用独立的 main.go 入口。
 
-## Logging
+## 日志设计
 
-All application modules use one slog-based logger. Files are named ACE-Manager-YYYY-MM-DD.log in the user's application data directory. The retention period defaults to 30 days and is configurable; 0 means retain indefinitely. The logger rotates on local calendar date, prunes expired files on startup and when retention changes, and writes structured fields to the same file.
+所有应用模块统一使用基于 slog 的日志记录器。日志文件按本地日期命名为 `ACE-Manager-YYYY-MM-DD.log`，存放在当前用户的应用数据目录中。
 
-## Planned components
+日志默认保留 30 天，保留时间可配置；设置为 0 表示永久保留。日志记录器按本地日历日期轮换，并在应用启动及保留时间变更时清理过期文件。所有模块的结构化日志写入同一文件。
 
-- App service: settings and application-level operations exposed to Vue through generated Wails bindings.
-- ACE discovery: candidate scanning, PE inspection, cryptographic hash, signer validation, and evidence-based instance classification.
-- Process monitor: runtime process-start and process-exit observations with explicit cancellation and restart behavior.
-- Game lifecycle correlation: distinguish Riot background activity from a game launch and correlate actual ACE image paths and service state.
-- Launch management: only after supported behavior is verified on the target machine; no forced takeover or interference with existing ACE.
-- Optimizer: measured, opt-in, reversible scheduling changes with before/after state and recovery.
+## 计划中的组件
 
-## Safety constraints
+- **应用服务：** 提供设置管理和应用级操作，通过生成的 Wails 绑定向 Vue 暴露接口。
+- **ACE 实例发现：** 扫描候选文件，检查 PE 信息、计算密码学哈希、验证签名者，并基于证据对实例进行分类。
+- **进程观察：** 观察进程启动和退出事件，提供明确的取消、停止和重启行为。
+- **游戏生命周期关联：** 区分 Riot 后台活动与实际游戏启动，并关联真实 ACE 可执行文件路径及服务状态。
+- **启动管理：** 只有在目标机器上验证了受支持的行为后才考虑实现；不得强制接管或干扰现有 ACE。
+- **性能优化：** 以测量结果为依据，提供用户主动选择、可撤销的调度调整，并记录调整前后的状态及恢复方式。
 
-- Never terminate, suspend, disable, replace, patch, or reconfigure ACE services or drivers as a shortcut.
-- Do not infer the active ACE instance from process name alone; verify executable path and corroborating service/process evidence.
-- A file's presence, PE header, SHA-256, or Authenticode result alone does not establish that it is the active or compatible instance.
-- Unknown or inaccessible state is reported as unknown, not as success.
-- Every state-changing optimization must have an explicit user action, record the original state, and provide rollback.
+## 安全约束
 
-## Milestones
+- 不得将终止、挂起、禁用、替换、修补或重新配置 ACE 服务、驱动作为捷径。
+- 不得仅凭进程名称判断当前活动的 ACE 实例；应核验可执行文件路径，并结合服务或其他进程证据。
+- 文件存在、PE 文件头、SHA-256 或 Authenticode 验证结果，单独都不足以证明该实例正在运行或与当前环境兼容。
+- 对未知或无法访问的状态，应明确报告为“未知”，不得当作验证成功。
+- 所有会改变系统状态的优化操作，都必须由用户明确触发、记录原始状态，并提供回滚方式。
 
-See docs/development-roadmap.md.
+## 开发阶段
+
+各阶段及验收标准请参阅 [开发路线图](development-roadmap.md)。

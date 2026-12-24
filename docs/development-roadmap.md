@@ -1,23 +1,23 @@
-# ACE Manager development roadmap
+# ACE Manager 开发路线图
 
-This roadmap follows the dependencies between the desktop shell, evidence collection, process correlation, launch behavior, and reversible optimization. Percentages are not used until a milestone has verifiable acceptance criteria.
+本路线图按照桌面框架、证据采集、进程关联、启动行为和可撤销优化之间的依赖关系安排开发顺序。在各阶段尚未具备可验证的验收标准前，不使用完成百分比描述进度。
 
-| Stage | Status | Scope | Acceptance criteria |
+| 阶段 | 状态 | 工作范围 | 验收标准 |
 |---|---|---|---|
-| 1. Desktop foundation | In progress | Wails 3 + Vue 3 + TypeScript, app shell, Go services, settings, unified daily logs | task dev opens the desktop app; settings persist; logs rotate by date and retention works; CI builds the app |
-| 2. ACE instance discovery | Not started | Existing scanner integrated into the app; custom roots; PE/hash/version/signer evidence | UI shows each candidate with evidence and errors; inaccessible paths are not silently treated as clean |
-| 3. Process observation | Not started | Integrate WMI events with application lifecycle; start/exit events; event history | Start/stop is cancellable; no orphan PowerShell process; PID reuse and missing executable paths are handled |
-| 4. Game/ACE correlation | Not started | Correlate Riot/League launch phases with ACE process image path and service state | Multiple clean launch/exit cycles produce reproducible timing evidence; background client activity is not a false trigger |
-| 5. Launch management | Not started | Evaluate safe use of a selected game-directory ACE instance | Supported launch behavior is demonstrated on the target PC; no forced takeover or interference with existing ACE |
-| 6. Performance optimization | Not started | CPU priority/affinity and I/O scheduling experiments | Baselines and before/after measurements exist; each change is opt-in and reversible |
-| 7. Release readiness | Not started | Integration tests, diagnostics, packaging, versioning, upgrade behavior | Windows clean-machine build succeeds; user-facing limitations and recovery steps are documented |
+| 1. 桌面基础架构 | 进行中 | Wails 3 + Vue 3 + TypeScript、应用框架、Go 服务、设置、统一按日轮换日志 | `task dev` 能打开桌面应用；设置能够持久化；日志按日期轮换且保留策略生效；CI 能完成应用构建 |
+| 2. ACE 实例发现 | 尚未开始 | 将现有扫描器接入应用；支持自定义目录；采集 PE、哈希、版本和签名证据 | 界面展示每个候选项的证据和错误；无法访问的路径不会被静默视为正常 |
+| 3. 进程观察 | 尚未开始 | 将 WMI 事件接入应用生命周期；观察启动和退出事件；记录事件历史 | 观察任务可取消；不会遗留 PowerShell 进程；正确处理 PID 复用和可执行文件路径缺失 |
+| 4. 游戏与 ACE 关联 | 尚未开始 | 将 Riot/League 启动阶段与 ACE 进程映像路径、服务状态关联 | 多次完整启动和退出测试得到可复现的时间证据；客户端后台活动不会被误判为游戏启动 |
+| 5. 启动管理 | 尚未开始 | 评估安全使用指定游戏目录中 ACE 实例的可行性 | 在目标电脑上验证受支持的启动行为；不强制接管或干扰现有 ACE |
+| 6. 性能优化 | 尚未开始 | CPU 优先级、CPU 亲和性和 I/O 调度实验 | 具备基准数据和调整前后测量结果；每项更改均由用户主动选择且可以撤销 |
+| 7. 发布准备 | 尚未开始 | 集成测试、诊断、打包、版本管理和升级行为 | Windows 干净环境构建成功；用户可见的限制和恢复步骤均有文档说明 |
 
-## Reference project findings
+## 参考项目调研结论
 
-- LeaguePal: Electron + Vue 3 + TypeScript. Its ACE module uses WMI process-start notifications plus polling, checks for SGuard64/SGuardSvc64, and exposes a configured ACE path. It also contains an E-core affinity assumption and broad process-name checks; those parts are not copied as authoritative behavior.
-- game.launcher.iWonder: archived and explicitly warns that recent WeGame updates may terminate its pre-started SGuard64 process and relaunch ACE. Its scripts help explain launch order and environment checks, but the project is not treated as a current supported solution.
-- Wails: use the official v3 Vue template conventions, generated TypeScript bindings, Taskfile-based dev/build tasks, and embedded frontend assets.
+- **LeaguePal：** 使用 Electron + Vue 3 + TypeScript。其 ACE 模块通过 WMI 进程启动通知配合轮询，检查 SGuard64/SGuardSvc64，并提供 ACE 路径配置。项目中还存在基于 E-core 的亲和性假设，以及较宽泛的进程名称判断；这些做法不会被直接当作权威行为照搬。
+- **game.launcher.iWonder：** 项目已归档，并明确警告近期 WeGame 更新可能终止提前启动的 SGuard64，再重新启动 ACE。其脚本可用于理解历史启动顺序和环境检查，但不作为当前可用方案。
+- **Wails：** 遵循官方 v3 Vue 模板约定，使用生成的 TypeScript 绑定、基于 Taskfile 的开发和构建任务，以及嵌入式前端资源。
 
-## Development rule
+## 开发约定
 
-Do not mark a feature complete merely because its UI exists. Each stage requires working backend behavior, structured logs, tests, and an acceptance check. The user performs target-PC validation after the relevant stage is ready.
+不能因为界面已经存在就将功能标记为完成。每个阶段都必须具备可工作的后端行为、结构化日志、测试和验收检查。相关阶段达到可验证状态后，再由用户在目标电脑上进行实机验证。

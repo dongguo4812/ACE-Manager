@@ -1,45 +1,45 @@
 # ACE Manager
 
-Windows desktop application for ACE (AntiCheatExpert) instance discovery, process lifecycle monitoring, and conservative system optimization.
+ACE Manager 是一款面向 Windows 的桌面应用，用于发现 ACE（AntiCheatExpert）实例、观察进程生命周期，并在具备充分测量依据的前提下提供谨慎、可撤销的系统优化。
 
-> Current status: desktop foundation in development. Existing CLI tools are retained for observation and diagnostics. The application does not launch, stop, replace, or modify ACE components.
+> **当前状态：** 桌面基础架构仍在开发中。现有命令行工具暂时保留，用于观察和诊断。当前应用不会启动、终止、替换或修改 ACE 组件。
 
-## Technology
+## 技术栈
 
 - Wails v3.2.0
 - Go 1.26+
-- Vue 3 + TypeScript + Vite
-- Structured application logging with Go slog (DEBUG by default in development, INFO in production)
+- Vue 3、TypeScript、Vite
+- 基于 Go slog 的结构化日志（开发环境默认 DEBUG，正式构建默认 INFO）
 
-## Development
+## 开发环境
 
-Requirements:
+所需工具：
 
-- Windows 10 or later
+- Windows 10 或更高版本
 - Go 1.26+
-- Node.js 22+ and npm
-- Wails v3 CLI (wails3)
+- Node.js 22+ 和 npm
+- Wails v3 CLI（`wails3`）
 - Task
 
-Start the desktop application:
+启动桌面应用：
 
 ```powershell
 task dev
 ```
 
-Other commands:
+其他命令：
 
 ```powershell
-task build       # Build the desktop application
-task test        # Run Go tests
-task scan        # Run the existing ACE candidate scanner CLI
-task watch       # Run the existing process observation CLI
-task cli:build   # Build the standalone CLI prototype
+task build       # 构建桌面应用
+task test        # 运行 Go 测试
+task scan        # 运行现有的 ACE 候选实例扫描命令行工具
+task watch       # 运行现有的进程观察命令行工具
+task cli:build   # 构建独立的命令行原型
 ```
 
-## Logging
+## 日志
 
-The desktop application writes all modules to one daily log file under the user's application configuration directory:
+桌面应用的所有模块共用一个按日期轮换的日志文件，日志保存在当前用户的应用配置目录下：
 
 ```text
 ACE Manager/
@@ -48,16 +48,16 @@ ACE Manager/
     └── ...
 ```
 
-Development builds record DEBUG-level details; production builds default to INFO. The log retention period is configurable in the application. The default is 30 days; setting it to 0 keeps logs indefinitely. Old logs are cleaned when the application starts and when the retention setting changes.
+开发构建会记录 DEBUG 级别的详细信息，并同步输出到开发控制台；正式构建默认记录 INFO 级别，日志写入文件时不依赖控制台。每条日志包含时间、级别，以及模块、事件名称等结构化字段。
 
-Development builds record DEBUG-level details and mirror logs to the development console. Production builds default to INFO and write to the log file without requiring a console. Each record includes a timestamp, severity, and structured fields such as the module and event name. Sensitive credentials and tokens must not be written to logs.
+日志保留时间可在应用内设置，默认保留 30 天；设置为 0 表示永久保留。应用启动以及保留时间变更时，会清理已过期的日志文件。不得将敏感凭据或令牌写入日志。
 
-## Current implementation boundary
+## 当前实现边界
 
-- The desktop shell and settings service are being established.
-- The existing scanner and WMI watcher remain CLI-only until their behavior is reviewed and integrated into application lifecycle management.
-- ACE file presence, a valid PE header, a hash, or a valid signature does not by itself prove that an instance is active or compatible.
-- No anti-cheat process, service, or driver is terminated, suspended, disabled, replaced, or patched.
-- CPU affinity and I/O scheduling changes remain disabled until measured and implemented as reversible, opt-in operations.
+- 当前阶段正在搭建桌面应用框架和设置服务。
+- 现有扫描器和 WMI 观察器仍仅通过命令行使用；在完成应用生命周期管理、取消机制和结构化事件处理的设计前，不接入桌面应用。
+- ACE 文件存在、PE 文件头有效、哈希值存在或数字签名有效，均不能单独证明某个实例正在运行或与当前环境兼容。
+- 不会通过终止、挂起、禁用、替换或修补的方式干预任何反作弊进程、服务或驱动。
+- CPU 亲和性和 I/O 调度调整在完成测量并实现可撤销、由用户主动选择的操作前，保持禁用状态。
 
-See docs/architecture.md for the architecture and docs/development-roadmap.md for milestones.
+项目架构请参阅 [架构说明](docs/architecture.md)，开发阶段和验收标准请参阅 [开发路线图](docs/development-roadmap.md)。
