@@ -48,6 +48,11 @@ func(s *AppService)StartProcessMonitor()error{
  s.monitorStatus=ProcessMonitorStatus{State:"starting",StartedAt:time.Now().UTC().Format(time.RFC3339Nano),Events:[]processwatch.Event{}}
  s.monitorMu.Unlock()
  monitor,err:=processwatch.Start(context.Background(),func(event processwatch.Event){
+  if event.Type=="ready"{
+  s.monitorMu.Lock();s.monitorStatus.State="running";s.monitorMu.Unlock()
+  s.logger.Info("WMI 进程监听订阅已就绪","listener_pid",event.ProcessID)
+  return
+  }
   s.monitorMu.Lock()
   s.monitorStatus.Events=append(s.monitorStatus.Events,event)
   if len(s.monitorStatus.Events)>1000{s.monitorStatus.Events=append([]processwatch.Event(nil),s.monitorStatus.Events[len(s.monitorStatus.Events)-1000:]...)}
@@ -58,7 +63,7 @@ func(s *AppService)StartProcessMonitor()error{
   s.logger.Error("进程监听器异常","error",watchErr)
  })
  if err!=nil{s.monitorMu.Lock();s.monitorStatus.State="error";s.monitorStatus.Error=err.Error();s.monitorMu.Unlock();s.logger.Error("启动进程监控失败","error",err);return err}
- s.monitorMu.Lock();s.processMonitor=monitor;s.monitorStatus.State="running";s.monitorStatus.Error="";s.monitorMu.Unlock()
+ s.monitorMu.Lock();s.processMonitor=monitor;s.monitorStatus.Error="";s.monitorMu.Unlock()
  s.logger.Info("进程生命周期监控已启动","mechanism","WMI Win32_ProcessStartTrace/StopTrace")
  return nil
 }
