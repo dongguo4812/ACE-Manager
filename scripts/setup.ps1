@@ -1,6 +1,6 @@
 ﻿[CmdletBinding()]
 param(
-    [ValidateSet("Setup", "Doctor", "Dev", "Build", "Test")]
+    [ValidateSet("Setup", "Doctor", "Build", "Test")]
     [string]$Mode = "Setup"
 )
 
@@ -92,14 +92,7 @@ try {
     $env:PATH = $BinRoot + ";" + $env:PATH
     $env:GOBIN = $BinRoot
 
-    # 日常开发/测试/构建只解析一次工具链；依赖由对应 Task 任务按锁文件管理。
-    # 不在每次 task dev 时重复 tidy、verify、npm ls 或重新生成绑定。
-    if ($Mode -eq "Dev") {
-        Write-Step "启动 Wails 开发环境（依赖与绑定由开发任务按需处理）..."
-        $Port = if ($env:WAILS_VITE_PORT) { $env:WAILS_VITE_PORT } else { "8770" }
-        Invoke-Checked $GoExe @("run", "github.com/wailsapp/wails/v3/cmd/wails3@v$($Manifest.recommendedVersions.wails)", "dev", "-config", "./build/config.yml", "-port", $Port)
-        exit 0
-    }
+    # setup/doctor/build/test 是显式环境管理入口；日常 task dev 不调用本脚本。
 
     if ($Mode -eq "Build") {
         $TaskCommand = Get-Command "task.exe" -ErrorAction SilentlyContinue
@@ -210,22 +203,6 @@ try {
     Write-Step "初始化完成。Go、Node.js、npm 复用系统已有安装；仅 Task（系统缺少时）和缓存使用 .tools 目录。"
     Write-Step "首次初始化生成的 go.sum 与 frontend/package-lock.json 应提交到版本库，以便后续严格复现。"
 
-    switch ($Mode) {
-        "Dev" {
-            Write-Step "启动 Wails 开发环境..."
-            $Port = if ($env:WAILS_VITE_PORT) { $env:WAILS_VITE_PORT } else { "8770" }
-            Invoke-Checked $GoExe @("run", "github.com/wailsapp/wails/v3/cmd/wails3@v$($Manifest.recommendedVersions.wails)", "dev", "-config", "./build/config.yml", "-port", $Port)
-        }
-        "Build" {
-            Write-Step "构建 Windows 桌面应用..."
-            Invoke-Checked $TaskExe @("windows:build")
-        }
-        "Test" {
-            Write-Step "运行 Go 自动化测试..."
-            $env:CGO_ENABLED = "0"
-            Invoke-Checked $GoExe @("test", "./...")
-        }
-    }
 }
 catch {
     Write-Error $_
