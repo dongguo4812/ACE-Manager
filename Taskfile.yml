@@ -34,6 +34,8 @@ tasks:
     cmds:
       - powershell.exe -NoProfile -Command "New-Item -ItemType Directory -Force -Path '{{.BIN_DIR}}' | Out-Null"
       - go build -buildvcs=false -ldflags="-H windowsgui" -o {{.BIN_DIR}}/{{.APP_NAME}}.exe .
+    env:
+      CGO_ENABLED: "0"
 
   run:
     summary: Run the Windows desktop application
