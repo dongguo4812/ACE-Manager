@@ -228,10 +228,15 @@ try {
 
     $WailsVersion = $Manifest.recommendedVersions.wails
     $GoModuleCache = (& $GoExe env GOMODCACHE).Trim()
-    Write-Step "开始生成 Wails $WailsVersion 前端绑定..."
+    $WailsCli = Join-Path $BinRoot "wails3.exe"
+    Write-Step "安装/更新 Wails $WailsVersion CLI 到项目 .tools\\bin..."
     Write-Step "Go 模块缓存：$GoModuleCache"
-    Write-Step "首次执行会下载并编译 Wails CLI；正在输出 Go 详细执行进度（-x）。"
-    Invoke-Checked $GoExe @("run", "-x", "github.com/wailsapp/wails/v3/cmd/wails3@v$WailsVersion", "generate", "bindings", "-ts", "-clean=true")
+    Invoke-Checked $GoExe @("install", "github.com/wailsapp/wails/v3/cmd/wails3@v$WailsVersion")
+    if (-not (Test-Path -LiteralPath $WailsCli)) {
+        throw "Wails CLI 安装后仍未找到：$WailsCli"
+    }
+    Write-Step "使用已安装的 Wails CLI 生成前端绑定..."
+    Invoke-Checked $WailsCli @("generate", "bindings", "-ts", "-clean=true")
 
     Write-Step "初始化完成。Go、Node.js、npm 复用系统已有安装；仅 Task（系统缺少时）和缓存使用 .tools 目录。"
     Write-Step "首次初始化生成的 go.sum 与 frontend/package-lock.json 应提交到版本库，以便后续严格复现。"
