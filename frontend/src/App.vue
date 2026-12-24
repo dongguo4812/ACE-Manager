@@ -30,7 +30,7 @@ function signatureLabel(item:ACEInstance){
 function changeLabel(change?:string){return ({new:"新发现",unchanged:"未变化",modified:"文件内容已变化"} as Record<string,string>)[change||""]||"未比较"}
 function instanceRunningState(item:ACEInstance){
  if(monitorStatus.value.state!=="running")return "未监控";
- const normalize=(value:string)=>value.replace(/\\\\/g,"/").toLowerCase();
+ const normalize=(value:string)=>value.replaceAll("\\","/").toLowerCase();
  return monitorStatus.value.activeProcesses?.some(p=>p.processName.toLowerCase()==="sguard64.exe"&&p.executablePath&&normalize(p.executablePath)===normalize(item.path))?"当前运行":"未观察到运行";
 }
 async function toggleManualVerification(item:ACEInstance){
