@@ -35,6 +35,11 @@ function Install-Go {
     $Archive = Join-Path $DownloadRoot ("go" + $Manifest.tools.go + ".windows-amd64.zip")
     $Url = "https://go.dev/dl/go$($Manifest.tools.go).windows-amd64.zip"
     Invoke-WebRequest -Uri $Url -OutFile $Archive -UseBasicParsing
+    $ArchiveHash = (Get-FileHash -LiteralPath $Archive -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($ArchiveHash -ne $Manifest.archives.goWindowsAmd64Sha256) {
+        Remove-Item -LiteralPath $Archive -Force
+        throw "Go 安装包 SHA-256 校验失败，已拒绝解压。"
+    }
     Expand-Archive -LiteralPath $Archive -DestinationPath $ToolsRoot -Force
     if (-not (Test-Path $GoExe)) { throw "Go 安装包解压后未找到 go.exe。" }
 }
@@ -48,6 +53,11 @@ function Install-Node {
     $TempRoot = Join-Path $ToolsRoot "node-extract"
     $Url = "https://nodejs.org/dist/v$($Manifest.tools.node)/node-v$($Manifest.tools.node)-win-x64.zip"
     Invoke-WebRequest -Uri $Url -OutFile $Archive -UseBasicParsing
+    $ArchiveHash = (Get-FileHash -LiteralPath $Archive -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($ArchiveHash -ne $Manifest.archives.nodeWindowsX64Sha256) {
+        Remove-Item -LiteralPath $Archive -Force
+        throw "Node.js 安装包 SHA-256 校验失败，已拒绝解压。"
+    }
     if (Test-Path $TempRoot) { Remove-Item -LiteralPath $TempRoot -Recurse -Force }
     Expand-Archive -LiteralPath $Archive -DestinationPath $TempRoot -Force
     $Extracted = Join-Path $TempRoot ("node-v" + $Manifest.tools.node + "-win-x64")
