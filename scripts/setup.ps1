@@ -12,8 +12,10 @@ $Root = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $ManifestPath = Join-Path $Root "toolchain.json"
 $Manifest = Get-Content -LiteralPath $ManifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
 $ToolsRoot = Join-Path $Root ".tools"
-$GoRoot = Join-Path $ToolsRoot ("go-" + $Manifest.tools.go)
-$NodeRoot = Join-Path $ToolsRoot ("node-" + $Manifest.tools.node)
+$GoExe = $null
+$NodeExe = $null
+$NpmCmd = $null
+$TaskExe = $null
 $BinRoot = Join-Path $ToolsRoot "bin"
 $DownloadRoot = Join-Path $ToolsRoot "downloads"
 
@@ -27,51 +29,44 @@ function Get-CommandPath([string]$Name) {
     return $null
 }
 
-function Install-Go {
-    $GoExe = Join-Path $GoRoot "bin\go.exe"
-    if (Test-Path $GoExe) { return }
-    Write-Step "下载 Go $($Manifest.tools.go)..."
-    New-Item -ItemType Directory -Force -Path $DownloadRoot, $ToolsRoot | Out-Null
-    $Archive = Join-Path $DownloadRoot ("go" + $Manifest.tools.go + ".windows-amd64.zip")
-    $Url = "https://go.dev/dl/go$($Manifest.tools.go).windows-amd64.zip"
-    Invoke-WebRequest -Uri $Url -OutFile $Archive -UseBasicParsing
-    $ArchiveHash = (Get-FileHash -LiteralPath $Archive -Algorithm SHA256).Hash.ToLowerInvariant()
-    if ($ArchiveHash -ne $Manifest.archives.goWindowsAmd64Sha256) {
-        Remove-Item -LiteralPath $Archive -Force
-        throw "Go 安装包 SHA-256 校验失败，已拒绝解压。"
+function Resolve-SystemToolchain {
+    $GoCommand = Get-Command "go.exe" -ErrorAction SilentlyContinue
+    if (-not $GoCommand) { $GoCommand = Get-Command "go" -ErrorAction SilentlyContinue }
+    $NodeCommand = Get-Command "node.exe" -ErrorAction SilentlyContinue
+    if (-not $NodeCommand) { $NodeCommand = Get-Command "node" -ErrorAction SilentlyContinue }
+    $NpmCommand = Get-Command "npm.cmd" -ErrorAction SilentlyContinue
+    if (-not $GoCommand -or -not $NodeCommand -or -not $NpmCommand) {
+        throw "未找到系统已安装的 Go、Node.js 或 npm。请先安装它们；ACE Manager 不会重复下载或安装这些运行环境。"
     }
-    $TempRoot = Join-Path $ToolsRoot "go-extract"
-    if (Test-Path $TempRoot) { Remove-Item -LiteralPath $TempRoot -Recurse -Force }
-    Expand-Archive -LiteralPath $Archive -DestinationPath $TempRoot -Force
-    $ExtractedGo = Join-Path $TempRoot "go"
-    if (-not (Test-Path (Join-Path $ExtractedGo "bin\go.exe"))) { throw "Go 安装包解压后未找到 go.exe。" }
-    if (Test-Path $GoRoot) { Remove-Item -LiteralPath $GoRoot -Recurse -Force }
-    Move-Item -LiteralPath $ExtractedGo -Destination $GoRoot
-    Remove-Item -LiteralPath $TempRoot -Recurse -Force
-    if (-not (Test-Path $GoExe)) { throw "Go 安装包安装后未找到 go.exe。" }
-}
 
-function Install-Node {
-    $NodeExe = Join-Path $NodeRoot "node.exe"
-    if (Test-Path $NodeExe) { return }
-    Write-Step "下载 Node.js $($Manifest.tools.node)（内含 npm）..."
-    New-Item -ItemType Directory -Force -Path $DownloadRoot | Out-Null
-    $Archive = Join-Path $DownloadRoot ("node-v" + $Manifest.tools.node + "-win-x64.zip")
-    $TempRoot = Join-Path $ToolsRoot "node-extract"
-    $Url = "https://nodejs.org/dist/v$($Manifest.tools.node)/node-v$($Manifest.tools.node)-win-x64.zip"
-    Invoke-WebRequest -Uri $Url -OutFile $Archive -UseBasicParsing
-    $ArchiveHash = (Get-FileHash -LiteralPath $Archive -Algorithm SHA256).Hash.ToLowerInvariant()
-    if ($ArchiveHash -ne $Manifest.archives.nodeWindowsX64Sha256) {
-        Remove-Item -LiteralPath $Archive -Force
-        throw "Node.js 安装包 SHA-256 校验失败，已拒绝解压。"
+    $script:GoExe = $GoCommand.Source
+    $script:NodeExe = $NodeCommand.Source
+    $script:NpmCmd = $NpmCommand.Source
+
+    $GoVersionText = (& $GoExe version).Trim()
+    if ($GoVersionText -notmatch 'go version go([0-9]+\.[0-9]+\.[0-9]+) windows/amd64') {
+        throw "无法识别系统 Go 版本：$GoVersionText"
     }
-    if (Test-Path $TempRoot) { Remove-Item -LiteralPath $TempRoot -Recurse -Force }
-    Expand-Archive -LiteralPath $Archive -DestinationPath $TempRoot -Force
-    $Extracted = Join-Path $TempRoot ("node-v" + $Manifest.tools.node + "-win-x64")
-    New-Item -ItemType Directory -Force -Path $NodeRoot | Out-Null
-    Copy-Item -Path (Join-Path $Extracted "*") -Destination $NodeRoot -Recurse -Force
-    Remove-Item -LiteralPath $TempRoot -Recurse -Force
-    if (-not (Test-Path $NodeExe)) { throw "Node.js 安装包解压后未找到 node.exe。" }
+    $GoVersion = [version]$Matches[1]
+    if ($GoVersion -lt [version]"1.26.0") {
+        throw "系统 Go 版本 $GoVersion 过低，项目最低要求为 1.26.0。不会自动安装或覆盖系统 Go。"
+    }
+
+    $NodeVersionText = (& $NodeExe --version).Trim().TrimStart([char]"v")
+    $NodeVersion = [version]$NodeVersionText
+    if ($NodeVersion -lt [version]"22.12.0") {
+        throw "系统 Node.js 版本 $NodeVersionText 过低，项目最低要求为 22.12.0。不会自动安装或覆盖系统 Node.js。"
+    }
+
+    $NpmVersionText = (& $NpmCmd --version).Trim()
+    $NpmVersion = [version]$NpmVersionText
+    if ($NpmVersion -lt [version]"10.9.0") {
+        throw "系统 npm 版本 $NpmVersionText 过低，项目最低要求为 10.9.0。不会自动安装或覆盖系统 npm。"
+    }
+
+    Write-Step "复用系统 Go：$GoVersionText"
+    Write-Step "复用系统 Node.js：v$NodeVersionText"
+    Write-Step "复用系统 npm：$NpmVersionText"
 }
 
 function Invoke-Checked([string]$File, [string[]]$Arguments, [string]$WorkingDirectory = $Root) {
@@ -88,39 +83,20 @@ try {
         throw "当前初始化脚本仅支持 Windows x64。"
     }
 
-    if ($Mode -ne "Doctor") {
-        New-Item -ItemType Directory -Force -Path $ToolsRoot, $BinRoot, $DownloadRoot | Out-Null
-        Install-Go
-        Install-Node
-    }
-    else {
-        if (-not (Test-Path (Join-Path $GoRoot "bin\go.exe"))) { throw "项目内 Go 尚未安装，请先运行 task setup。" }
-        if (-not (Test-Path (Join-Path $NodeRoot "node.exe"))) { throw "项目内 Node.js 尚未安装，请先运行 task setup。" }
-    }
+    New-Item -ItemType Directory -Force -Path $ToolsRoot, $BinRoot, $DownloadRoot | Out-Null
+    Resolve-SystemToolchain
 
-    $env:PATH = (Join-Path $GoRoot "bin") + ";" + $NodeRoot + ";" + $BinRoot + ";" + $env:PATH
-    $env:GOROOT = $GoRoot
-    $env:GOPATH = Join-Path $ToolsRoot "gopath"
-    $env:GOCACHE = Join-Path $ToolsRoot "gocache"
+    $env:PATH = $BinRoot + ";" + $env:PATH
     $env:GOBIN = $BinRoot
     $env:npm_config_cache = Join-Path $ToolsRoot "npm-cache"
-    New-Item -ItemType Directory -Force -Path $env:GOPATH, $env:GOCACHE, $env:npm_config_cache | Out-Null
-
-    $GoVersion = (& (Join-Path $GoRoot "bin\go.exe") version).Trim()
-    if ($GoVersion -ne "go version go$($Manifest.tools.go) windows/amd64") {
-        throw "Go 版本不匹配：$GoVersion；要求 go$($Manifest.tools.go)。"
-    }
-    $NodeVersion = (& (Join-Path $NodeRoot "node.exe") --version).Trim().TrimStart([char]"v")
-    if ($NodeVersion -ne $Manifest.tools.node) { throw "Node.js 版本不匹配：$NodeVersion；要求 $($Manifest.tools.node)。" }
-    $NpmVersion = (& (Join-Path $NodeRoot "npm.cmd") --version).Trim()
-    if ($NpmVersion -ne $Manifest.tools.npm) { throw "npm 版本不匹配：$NpmVersion；要求 $($Manifest.tools.npm)。" }
+    New-Item -ItemType Directory -Force -Path $env:npm_config_cache | Out-Null
 
     if ($Mode -eq "Doctor") {
         Write-Step "Go $GoVersion；Node.js v$NodeVersion；npm $NpmVersion"
         if (-not (Test-Path (Join-Path $Root "go.sum"))) { throw "go.sum 不存在；请运行 task setup 生成并锁定 Go 依赖。" }
         if (-not (Test-Path (Join-Path $Root "frontend\package-lock.json"))) { throw "前端 package-lock.json 不存在；请运行 task setup 生成依赖锁文件。" }
         Invoke-Checked (Join-Path $GoRoot "bin\go.exe") @("mod", "verify")
-        Invoke-Checked (Join-Path $NodeRoot "npm.cmd") @("ls", "--depth=0") (Join-Path $Root "frontend")
+        Invoke-Checked $NpmCmd @("ls", "--depth=0") (Join-Path $Root "frontend")
         Write-Step "环境检查通过。"
         exit 0
     }
@@ -153,7 +129,7 @@ try {
         $ManifestTime = (Get-Item -LiteralPath (Join-Path $FrontendRoot "package.json")).LastWriteTimeUtc
         $InstalledTime = (Get-Item -LiteralPath $InstalledLock).LastWriteTimeUtc
         if ($InstalledTime -ge $LockTime -and $InstalledTime -ge $ManifestTime) {
-            & (Join-Path $NodeRoot "npm.cmd") ls --depth=0 --no-audit
+            & $NpmCmd ls --depth=0 --no-audit
             $InstallFrontend = ($LASTEXITCODE -ne 0)
         }
     }
@@ -161,7 +137,7 @@ try {
     if ($InstallFrontend -and (Test-Path $LockFile)) {
         Write-Step "按 package-lock.json 安装/修复前端依赖..."
         try {
-            Invoke-Checked (Join-Path $NodeRoot "npm.cmd") @("ci", "--no-audit", "--no-fund") $FrontendRoot
+            Invoke-Checked $NpmCmd @("ci", "--no-audit", "--no-fund") $FrontendRoot
         }
         catch {
             Write-Step "依赖锁文件与 package.json 不一致，重新生成锁文件并安装..."
@@ -182,7 +158,7 @@ try {
     Write-Step "生成 Wails 3.2.0 前端绑定..."
     Invoke-Checked (Join-Path $GoRoot "bin\go.exe") @("run", "github.com/wailsapp/wails/v3/cmd/wails3@v$($Manifest.tools.wails)", "generate", "bindings", "-ts", "-clean=true")
 
-    Write-Step "初始化完成。Go、Node.js、npm、Task 与缓存均位于项目 .tools 目录；未修改系统 PATH 或全局安装。"
+    Write-Step "初始化完成。Go、Node.js、npm 复用系统已有安装；仅项目工具与缓存使用 .tools 目录。"
     Write-Step "首次初始化生成的 go.sum 与 frontend/package-lock.json 应提交到版本库，以便后续严格复现。"
 
     switch ($Mode) {
@@ -193,7 +169,7 @@ try {
         }
         "Build" {
             Write-Step "构建 Windows 桌面应用..."
-            Invoke-Checked (Join-Path $BinRoot "task.exe") @("windows:build")
+            Invoke-Checked $TaskExe @("windows:build")
         }
         "Test" {
             Write-Step "运行 Go 自动化测试..."
