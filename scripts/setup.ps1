@@ -154,13 +154,27 @@ try {
         Write-Step "前端依赖与锁文件一致，跳过重复安装。"
     }
 
-    Write-Step "安装固定版本的 Task 工具..."
-    Invoke-Checked $GoExe @("install", "github.com/go-task/task/v3/cmd/task@v$($Manifest.tools.task)")
+    $TaskCommand = Get-Command "task.exe" -ErrorAction SilentlyContinue
+    if (-not $TaskCommand) { $TaskCommand = Get-Command "task" -ErrorAction SilentlyContinue }
+    if ($TaskCommand) {
+        $script:TaskExe = $TaskCommand.Source
+        Write-Step "复用系统 Task：$TaskExe"
+    }
+    else {
+        $script:TaskExe = Join-Path $BinRoot "task.exe"
+        if (-not (Test-Path $TaskExe)) {
+            Write-Step "系统未安装 Task，仅在项目 .tools\\bin 安装 Task。"
+            Invoke-Checked $GoExe @("install", "github.com/go-task/task/v3/cmd/task@v$($Manifest.tools.task)")
+        }
+        else {
+            Write-Step "复用项目内 Task：$TaskExe"
+        }
+    }
 
     Write-Step "生成 Wails 3.2.0 前端绑定..."
     Invoke-Checked $GoExe @("run", "github.com/wailsapp/wails/v3/cmd/wails3@v$($Manifest.tools.wails)", "generate", "bindings", "-ts", "-clean=true")
 
-    Write-Step "初始化完成。Go、Node.js、npm 复用系统已有安装；仅项目工具与缓存使用 .tools 目录。"
+    Write-Step "初始化完成。Go、Node.js、npm 复用系统已有安装；仅 Task（系统缺少时）和缓存使用 .tools 目录。"
     Write-Step "首次初始化生成的 go.sum 与 frontend/package-lock.json 应提交到版本库，以便后续严格复现。"
 
     switch ($Mode) {
