@@ -233,7 +233,7 @@ func serveHelper(conn net.Conn) error {
 				res.Error = "进程身份参数无效"
 				break
 			}
-			if req.PriorityClass != perfmeasure.PriorityBelowNormal && req.PriorityClass != perfmeasure.PriorityNormal && req.PriorityClass != perfmeasure.PriorityAboveNormal {
+			if req.PriorityClass != perfmeasure.PriorityIdle && req.PriorityClass != perfmeasure.PriorityBelowNormal && req.PriorityClass != perfmeasure.PriorityNormal && req.PriorityClass != perfmeasure.PriorityAboveNormal {
 				res.OK = false
 				res.Error = "管理员辅助进程拒绝不受支持的优先级等级"
 				break
