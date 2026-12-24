@@ -59,6 +59,7 @@ const (
 type PriorityState struct {
  PID uint32
  CreationTime100ns uint64
+ ExecutablePath string
  PriorityClass uint32
 }
 
