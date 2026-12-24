@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"encoding/binary"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -142,6 +143,7 @@ func inspect(path string) (Instance, error) {
 	info, err := file.Stat()
 	if err != nil { return Instance{}, fmt.Errorf("读取文件属性失败: %w", err) }
 	if !info.Mode().IsRegular() { return Instance{}, fmt.Errorf("候选路径不是普通文件") }
+	if err := validatePE(file, info.Size()); err != nil { return Instance{}, err }
 	hash := sha256.New()
 	if _, err := file.Seek(0, 0); err != nil { return Instance{}, fmt.Errorf("定位文件失败: %w", err) }
 	if _, err := io.Copy(hash, file); err != nil { return Instance{}, fmt.Errorf("计算 SHA-256 失败: %w", err) }
@@ -160,18 +162,9 @@ func inspect(path string) (Instance, error) {
 		item.Signer = evidence.Signer
 		item.SignatureDetail = evidence.Message
 		item.Signature = evidence.Status
-		switch strings.ToLower(evidence.Status) {
-		case "valid":
-			item.SignatureStatus = SignatureValid
-		case "hashmismatch":
-			item.SignatureStatus = SignatureInvalid
-		case "notsigned":
-			item.SignatureStatus = SignatureUnsigned
-		case "nottrusted", "unknownerror", "incompatible", "error":
-			item.SignatureStatus = SignatureUnverified
-		default:
-			item.SignatureStatus = SignatureUnverified
-			if item.SignatureDetail == "" { item.SignatureDetail = "Windows 未返回可识别的签名状态" }
+		item.SignatureStatus = classifySignature(evidence.Status)
+		if item.SignatureStatus == SignatureUnverified && item.SignatureDetail == "" {
+			item.SignatureDetail = "Windows 未返回可识别或可验证的签名状态"
 		}
 	}
 	return item, nil
@@ -190,4 +183,30 @@ func readWindowsEvidence(path string) (signatureEvidence, error) {
 	var evidence signatureEvidence
 	if err := json.Unmarshal(output, &evidence); err != nil { return signatureEvidence{}, fmt.Errorf("解析 Windows 证据失败: %w", err) }
 	return evidence, nil
+}
+
+func classifySignature(status string) SignatureStatus {
+	switch strings.ToLower(strings.TrimSpace(status)) {
+	case "valid":
+		return SignatureValid
+	case "hashmismatch":
+		return SignatureInvalid
+	case "notsigned":
+		return SignatureUnsigned
+	default:
+		return SignatureUnverified
+	}
+}
+
+func validatePE(file *os.File, size int64) error {
+	if size < 64 { return fmt.Errorf("文件过短，不是有效的 PE 可执行文件") }
+	header := make([]byte, 64)
+	if _, err := file.ReadAt(header, 0); err != nil { return fmt.Errorf("读取 DOS 头失败: %w", err) }
+	if string(header[:2]) != "MZ" { return fmt.Errorf("缺少 MZ DOS 签名") }
+	offset := int64(binary.LittleEndian.Uint32(header[0x3c:0x40]))
+	if offset < 64 || offset > size-4 { return fmt.Errorf("PE 头偏移超出文件范围") }
+	signature := make([]byte, 4)
+	if _, err := file.ReadAt(signature, offset); err != nil { return fmt.Errorf("读取 PE 签名失败: %w", err) }
+	if string(signature) != "PE\x00\x00" { return fmt.Errorf("缺少 PE 文件签名") }
+	return nil
 }
