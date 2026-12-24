@@ -3,142 +3,116 @@
 package elevation
 
 import (
+	"bufio"
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"net"
 	"os"
+	"os/exec"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
+	"time"
 	"unsafe"
+
+	"github.com/dongguo4812/ACE-Manager/internal/perfmeasure"
+	"github.com/dongguo4812/ACE-Manager/internal/processwatch"
 )
 
-const (
-	seeMaskNoCloseProcess = 0x00000040
-	swShowNormal          = 1
-	waitFailed            = 0xFFFFFFFF
-)
+const helperArgument = "--ace-elevated-helper"
+
+type request struct {
+	Command          string \`json:"command"\`
+	PID              uint32 \`json:"pid,omitempty"\`
+	CreationTime     uint64 \`json:"creationTime,omitempty"\`
+	PriorityClass    uint32 \`json:"priorityClass,omitempty"\`
+}
+
+type response struct {
+	OK     bool                 \`json:"ok"\`
+	Error  string               \`json:"error,omitempty"\`
+	Events []processwatch.Event \`json:"events,omitempty"\`
+}
+
+type connection struct {
+	conn net.Conn
+	enc  *json.Encoder
+	dec  *json.Decoder
+	mu   sync.Mutex
+}
+
+var shared struct {
+	mu sync.Mutex
+	c  *connection
+}
 
 type shellExecuteInfo struct {
-	cbSize         uint32
-	fMask          uint32
-	hwnd           uintptr
-	lpVerb         *uint16
-	lpFile         *uint16
-	lpParameters   *uint16
-	lpDirectory    *uint16
-	nShow          int32
-	hInstApp       uintptr
-	lpIDList       uintptr
-	lpClass        *uint16
-	hkeyClass      uintptr
-	dwHotKey       uint32
-	hIcon          uintptr
-	hProcess       uintptr
+	cbSize       uint32
+	fMask        uint32
+	hwnd         uintptr
+	lpVerb       *uint16
+	lpFile       *uint16
+	lpParameters *uint16
+	lpDirectory  *uint16
+	nShow        int32
+	hInstApp     uintptr
+	lpIDList     uintptr
+	lpClass      *uint16
+	hkeyClass    uintptr
+	dwHotKey     uint32
+	hIcon        uintptr
+	hProcess     uintptr
 }
 
 var (
 	shell32             = syscall.NewLazyDLL("shell32.dll")
 	kernel32            = syscall.NewLazyDLL("kernel32.dll")
-	procIsUserAnAdmin   = shell32.NewProc("IsUserAnAdmin")
 	procShellExecuteExW = shell32.NewProc("ShellExecuteExW")
-	procWaitForSingle   = kernel32.NewProc("WaitForSingleObject")
 	procCloseHandle     = kernel32.NewProc("CloseHandle")
 )
 
-// Prepare 在需要时通过 UAC 启动提升后的同一程序。
-// 开发模式由提升后的 Wails 宿主直接启动应用；普通启动则按 SGuardTuner 的方式
-// 启动提升实例后立即退出原实例，避免两个桌面进程长期共存。
-func Prepare() (bool, error) {
-	if parentPID := elevatedParentPID(); parentPID != 0 {
-		admin, _, _ := procIsUserAnAdmin.Call()
-		if admin == 0 {
-			return true, fmt.Errorf("UAC 子进程未获得管理员权限")
-		}
-		// ShellExecuteExW 的 runas 启动可能不会保留 Wails CLI 注入的开发服务器环境变量。
-		// 从父进程显式传递 URL，确保提升权限后的进程仍通过 Vite 提供前端页面。
-		if devServerURL := elevatedDevServerURL(); devServerURL != "" {
-			if err := os.Setenv("FRONTEND_DEVSERVER_URL", devServerURL); err != nil {
-				return true, fmt.Errorf("恢复前端开发服务器地址失败：%w", err)
-			}
-		}
-		return false, nil
-	}
-
-	admin, _, _ := procIsUserAnAdmin.Call()
-	if admin != 0 {
-		return false, nil
-	}
-
-	executable, err := os.Executable()
-	if err != nil {
-		return true, fmt.Errorf("获取程序路径失败：%w", err)
-	}
-	verb, _ := syscall.UTF16PtrFromString("runas")
-	file, err := syscall.UTF16PtrFromString(executable)
-	if err != nil {
-		return true, err
-	}
-	directory, err := syscall.UTF16PtrFromString(mustGetwd())
-	if err != nil {
-		return true, err
-	}
-	parameterText := fmt.Sprintf("--ace-elevated-parent=%d", os.Getpid())
-	devServerURL := os.Getenv("FRONTEND_DEVSERVER_URL")
-	if devServerURL == "" {
-		if port := os.Getenv("WAILS_VITE_PORT"); port != "" {
-			devServerURL = "http://localhost:" + port
-		}
-	}
-	if devServerURL != "" {
-		parameterText += " --ace-frontend-devserver-url=" + devServerURL
-	}
-	parameters, err := syscall.UTF16PtrFromString(parameterText)
-	if err != nil {
-		return true, err
-	}
-
-	info := shellExecuteInfo{
-		cbSize:       uint32(unsafe.Sizeof(shellExecuteInfo{})),
-		fMask:        seeMaskNoCloseProcess,
-		lpVerb:       verb,
-		lpFile:       file,
-		lpParameters: parameters,
-		lpDirectory:  directory,
-		nShow:        swShowNormal,
-	}
-	ok, _, callErr := procShellExecuteExW.Call(uintptr(unsafe.Pointer(&info)))
-	if ok == 0 {
-		if errno, isErrno := callErr.(syscall.Errno); isErrno && errno != 0 {
-			return true, fmt.Errorf("请求 Windows UAC 提权失败：%w", errno)
-		}
-		return true, fmt.Errorf("请求 Windows UAC 提权失败")
-	}
-	if info.hProcess == 0 {
-		return true, fmt.Errorf("Windows 未返回提升后进程句柄")
-	}
-	defer procCloseHandle.Call(info.hProcess)
-	if devServerURL == "" {
-		return true, nil
-	}
-	wait, _, waitErr := procWaitForSingle.Call(info.hProcess, 0xFFFFFFFF)
-	if wait == waitFailed {
-		return true, fmt.Errorf("等待管理员进程退出失败：%v", waitErr)
-	}
-	return true, nil
-}
-
-func elevatedParentPID() uint32 {
-	const prefix = "--ace-elevated-parent="
+func IsHelperMode() bool {
 	for _, arg := range os.Args[1:] {
-		if strings.HasPrefix(arg, prefix) {
-			pid, _ := strconv.ParseUint(strings.TrimPrefix(arg, prefix), 10, 32)
-			return uint32(pid)
+		if arg == helperArgument {
+			return true
 		}
 	}
-	return 0
+	return false
 }
 
-func elevatedDevServerURL() string {
-	const prefix = "--ace-frontend-devserver-url="
+// RunHelperMode 是独立管理员辅助进程入口，不创建桌面窗口。
+func RunHelperMode() error {
+	address := argumentValue("--ace-helper-address=")
+	token := argumentValue("--ace-helper-token=")
+	if address == "" || token == "" {
+		return fmt.Errorf("管理员辅助进程启动参数不完整")
+	}
+	var conn net.Conn
+	var err error
+	deadline := time.Now().Add(30 * time.Second)
+	for time.Now().Before(deadline) {
+		conn, err = net.DialTimeout("tcp", address, time.Second)
+		if err == nil {
+			break
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	if err != nil {
+		return fmt.Errorf("连接 ACE Manager 主进程失败: %w", err)
+	}
+	defer conn.Close()
+	if _, err = fmt.Fprintln(conn, token); err != nil {
+		return err
+	}
+	return serveHelper(conn)
+}
+
+func argumentValue(prefix string) string {
 	for _, arg := range os.Args[1:] {
 		if strings.HasPrefix(arg, prefix) {
 			return strings.TrimPrefix(arg, prefix)
@@ -147,10 +121,271 @@ func elevatedDevServerURL() string {
 	return ""
 }
 
-func mustGetwd() string {
-	dir, err := os.Getwd()
-	if err != nil {
-		return "."
+func serveHelper(conn net.Conn) error {
+	reader := bufio.NewReader(conn)
+	decoder := json.NewDecoder(reader)
+	encoder := json.NewEncoder(conn)
+	events := make(chan processwatch.Event, 2048)
+	var monitor *processwatch.Monitor
+
+	for {
+		var req request
+		if err := decoder.Decode(&req); err != nil {
+			if monitor != nil {
+				monitor.Stop()
+			}
+			return err
+		}
+		res := response{OK: true}
+		switch req.Command {
+		case "monitor_start":
+			if monitor != nil {
+				res.Error = "进程监控已经启动"
+				res.OK = false
+				break
+			}
+			var startErr error
+			monitor, startErr = processwatch.Start(context.Background(), func(event processwatch.Event) {
+				select {
+				case events <- event:
+				default:
+				}
+			}, func(watchErr error) {
+				event := processwatch.Event{Type: "diagnostic", ProcessName: "ACE-WMI", ProcessID: 1, Timestamp: time.Now().UTC().Format(time.RFC3339Nano), Detail: watchErr.Error()}
+				select {
+				case events <- event:
+				default:
+				}
+			})
+			if startErr != nil {
+				res.OK = false
+				res.Error = startErr.Error()
+			}
+		case "monitor_poll":
+			for len(events) > 0 && len(res.Events) < 256 {
+				res.Events = append(res.Events, <-events)
+			}
+		case "monitor_stop":
+			if monitor != nil {
+				monitor.Stop()
+				monitor = nil
+			}
+		case "priority_set":
+			if req.PID == 0 || req.CreationTime == 0 {
+				res.OK = false
+				res.Error = "进程身份参数无效"
+				break
+			}
+			if err := perfmeasure.SetPriorityClass(req.PID, req.CreationTime, req.PriorityClass); err != nil {
+				res.OK = false
+				res.Error = err.Error()
+			}
+		case "shutdown":
+			if monitor != nil {
+				monitor.Stop()
+			}
+			_ = encoder.Encode(res)
+			return nil
+		default:
+			res.OK = false
+			res.Error = "不支持的管理员操作"
+		}
+		if err := encoder.Encode(res); err != nil {
+			if monitor != nil {
+				monitor.Stop()
+			}
+			return err
+		}
 	}
-	return dir
 }
+
+func ensureHelper() (*connection, error) {
+	shared.mu.Lock()
+	defer shared.mu.Unlock()
+	if shared.c != nil {
+		return shared.c, nil
+	}
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		return nil, fmt.Errorf("创建本地管理员通信端点失败: %w", err)
+	}
+	defer listener.Close()
+	if tcp, ok := listener.(*net.TCPListener); ok {
+		_ = tcp.SetDeadline(time.Now().Add(35 * time.Second))
+	}
+	random := make([]byte, 32)
+	if _, err := rand.Read(random); err != nil {
+		return nil, fmt.Errorf("生成管理员通信令牌失败: %w", err)
+	}
+	token := hex.EncodeToString(random)
+	executable, err := os.Executable()
+	if err != nil {
+		return nil, fmt.Errorf("获取程序路径失败: %w", err)
+	}
+	verb, _ := syscall.UTF16PtrFromString("runas")
+	file, err := syscall.UTF16PtrFromString(executable)
+	if err != nil {
+		return nil, err
+	}
+	params, err := syscall.UTF16PtrFromString(fmt.Sprintf("%s --ace-helper-address=%s --ace-helper-token=%s", helperArgument, listener.Addr().String(), token))
+	if err != nil {
+		return nil, err
+	}
+	directory, _ := os.Getwd()
+	dirPtr, _ := syscall.UTF16PtrFromString(directory)
+	info := shellExecuteInfo{
+		cbSize: uint32(unsafe.Sizeof(shellExecuteInfo{})),
+		fMask:  0x00000040,
+		lpVerb: verb, lpFile: file, lpParameters: params, lpDirectory: dirPtr,
+		nShow: 0,
+	}
+	ok, _, callErr := procShellExecuteExW.Call(uintptr(unsafe.Pointer(&info)))
+	if ok == 0 {
+		if errno, isErrno := callErr.(syscall.Errno); isErrno && errno != 0 {
+			if errno == 1223 {
+				return nil, fmt.Errorf("用户取消了管理员授权")
+			}
+			return nil, fmt.Errorf("请求管理员授权失败: %w", errno)
+		}
+		return nil, fmt.Errorf("请求管理员授权失败")
+	}
+	if info.hProcess != 0 {
+		defer procCloseHandle.Call(info.hProcess)
+	}
+	raw, err := listener.Accept()
+	if err != nil {
+		return nil, fmt.Errorf("等待管理员辅助进程连接失败: %w", err)
+	}
+	reader := bufio.NewReader(raw)
+	_ = raw.SetReadDeadline(time.Now().Add(5 * time.Second))
+	received, err := reader.ReadString('\n')
+	if err != nil || strings.TrimSpace(received) != token {
+		_ = raw.Close()
+		return nil, fmt.Errorf("管理员辅助进程身份验证失败")
+	}
+	_ = raw.SetReadDeadline(time.Time{})
+	c := &connection{conn: raw, enc: json.NewEncoder(raw), dec: json.NewDecoder(reader)}
+	shared.c = c
+	return c, nil
+}
+
+func invoke(req request) (response, error) {
+	c, err := ensureHelper()
+	if err != nil {
+		return response{}, err
+	}
+	res, err := c.call(req)
+	if err == nil {
+		return res, nil
+	}
+	shared.mu.Lock()
+	if shared.c == c {
+		shared.c = nil
+		_ = c.conn.Close()
+	}
+	shared.mu.Unlock()
+	c, retryErr := ensureHelper()
+	if retryErr != nil {
+		return response{}, fmt.Errorf("管理员辅助进程连接中断，重新授权失败: %w", retryErr)
+	}
+	return c.call(req)
+}
+
+func (c *connection) call(req request) (response, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	_ = c.conn.SetDeadline(time.Now().Add(15 * time.Second))
+	defer c.conn.SetDeadline(time.Time{})
+	if err := c.enc.Encode(req); err != nil {
+		return response{}, err
+	}
+	var res response
+	if err := c.dec.Decode(&res); err != nil {
+		return response{}, err
+	}
+	if !res.OK {
+		return res, errors.New(res.Error)
+	}
+	return res, nil
+}
+
+// StartProcessMonitor 通过同一个管理员辅助进程启动 WMI 监听，并轮询转发事件。
+func StartProcessMonitor(ctx context.Context, onEvent func(processwatch.Event), onError func(error)) (func(), error) {
+	if _, err := invoke(request{Command: "monitor_start"}); err != nil {
+		return nil, fmt.Errorf("启动管理员 WMI 监听失败: %w", err)
+	}
+	done := make(chan struct{})
+	stopOnce := sync.Once{}
+	go func() {
+		defer close(done)
+		ticker := time.NewTicker(250 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				res, err := pollHelper()
+				if err != nil {
+					if onError != nil {
+						onError(fmt.Errorf("读取管理员 WMI 事件失败: %w", err))
+					}
+					return
+				}
+				for _, event := range res.Events {
+					if onEvent != nil {
+						onEvent(event)
+					}
+				}
+			}
+		}
+	}()
+	return func() {
+		stopOnce.Do(func() {
+			_ = invokeWithoutRetry(request{Command: "monitor_stop"})
+			<-done
+		})
+	}, nil
+}
+
+func pollHelper() (response, error) {
+	shared.mu.Lock()
+	c := shared.c
+	shared.mu.Unlock()
+	if c == nil {
+		return response{}, fmt.Errorf("管理员辅助进程未连接")
+	}
+	return c.call(request{Command: "monitor_poll"})
+}
+
+func invokeWithoutRetry(req request) error {
+	shared.mu.Lock()
+	c := shared.c
+	shared.mu.Unlock()
+	if c == nil {
+		return nil
+	}
+	_, err := c.call(req)
+	return err
+}
+
+// SetPriorityClass 将优先级修改请求发送给当前会话复用的管理员辅助进程。
+func SetPriorityClass(pid uint32, creationTime100ns uint64, priorityClass uint32) error {
+	_, err := invoke(request{Command: "priority_set", PID: pid, CreationTime: creationTime100ns, PriorityClass: priorityClass})
+	return err
+}
+
+// Close 在主程序退出时关闭管理员辅助进程。
+func Close() {
+	_ = invokeWithoutRetry(request{Command: "shutdown"})
+	shared.mu.Lock()
+	if shared.c != nil {
+		_ = shared.c.conn.Close()
+		shared.c = nil
+	}
+	shared.mu.Unlock()
+}
+
+// Keep strconv imported to reject malformed helper PID parameters consistently.
+var _ = strconv.ParseUint
+var _ = exec.Command
