@@ -43,3 +43,14 @@ func Compare(before,after Sample)(Delta,error){
   WriteOperationsPerSecond:float64(after.WriteOperations-before.WriteOperations)/seconds,
  },nil
 }
+
+const PriorityBelowNormal uint32 = 0x00004000
+
+type PriorityState struct {
+ PID uint32
+ CreationTime100ns uint64
+ PriorityClass uint32
+}
+
+func ReadPriority(pid uint32)(PriorityState,error){return readPriorityPlatform(pid)}
+func SetPriorityClass(pid uint32,creationTime100ns uint64,priorityClass uint32)error{return setPriorityPlatform(pid,creationTime100ns,priorityClass)}
