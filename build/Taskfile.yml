@@ -1,12 +1,6 @@
 version: '3'
 
 tasks:
-  go:mod:tidy:
-    summary: Run go mod tidy
-    internal: true
-    cmds:
-      - go mod tidy
-
   install:frontend:deps:
     summary: Install frontend dependencies
     dir: frontend
@@ -36,8 +30,6 @@ tasks:
 
   generate:bindings:
     summary: Generate TypeScript bindings from Go services
-    deps:
-      - task: go:mod:tidy
     sources:
       - "**/*.go"
       - go.mod
