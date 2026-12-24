@@ -260,12 +260,15 @@ func(s *AppService)ApplyACEProcessPriority(pid uint32)error{
  for _,event:=range s.monitorStatus.ActiveProcesses{if event.ProcessID==pid&&(strings.EqualFold(event.ProcessName,"SGuard64.exe")||strings.EqualFold(event.ProcessName,"SGuardSvc64.exe")){target=event;break}}
  s.monitorMu.RUnlock()
  if !allowed{return fmt.Errorf("请先启动进程监控")}
- if target.ProcessID==0{return fmt.Errorf("PID %d 不是当前监控到的 ACE 进程",pid)}
+ if target.ProcessID==0||!strings.EqualFold(target.ProcessName,"SGuard64.exe"){return fmt.Errorf("仅允许调整当前监控到的 SGuard64.exe 进程")}
+ if strings.TrimSpace(target.ExecutablePath)==""{return fmt.Errorf("无法读取进程映像路径，拒绝调整未知实例")}
+ if err:=s.requireManuallyVerifiedACEInstance(target.ExecutablePath);err!=nil{return err}
  s.priorityMu.Lock()
  defer s.priorityMu.Unlock()
  state,err:=perfmeasure.ReadPriority(pid)
  if err!=nil{return err}
  if record,ok:=s.priorityRestore[pid];ok&&record.CreationTime100ns==state.CreationTime100ns{return fmt.Errorf("该进程已由 ACE Manager 调整过优先级")}
+ if state.ExecutablePath==""||!strings.EqualFold(filepath.Clean(state.ExecutablePath),filepath.Clean(target.ExecutablePath)){return fmt.Errorf("进程实际映像路径与已核验实例不一致，拒绝调整")}
  if state.PriorityClass==perfmeasure.PriorityBelowNormal{return fmt.Errorf("进程已经处于低于正常优先级，无需重复调整")}
  if state.PriorityClass!=perfmeasure.PriorityNormal&&state.PriorityClass!=perfmeasure.PriorityAboveNormal{return fmt.Errorf("当前进程优先级不是正常或高于正常等级，为避免改变特殊优先级，拒绝自动调整")}
  record:=priorityRestoreRecord{PID:pid,ProcessName:target.ProcessName,ExecutablePath:target.ExecutablePath,CreationTime100ns:state.CreationTime100ns,OriginalPriority:state.PriorityClass,AppliedPriority:perfmeasure.PriorityBelowNormal,AppliedAt:time.Now().UTC().Format(time.RFC3339Nano)}
@@ -324,4 +327,35 @@ func(s *AppService)restorePersistedPriorities()error{
  var firstErr error
  for pid:=range s.priorityRestore{if restoreErr:=s.restorePriorityLocked(pid);restoreErr!=nil&&firstErr==nil{firstErr=restoreErr}}
  return firstErr
+}
+
+
+// requireManuallyVerifiedACEInstance 确认进程映像路径属于用户人工核验过且哈希仍一致的 ACE 实例。
+func(s *AppService)requireManuallyVerifiedACEInstance(path string)error{
+ s.instanceMu.Lock()
+ defer s.instanceMu.Unlock()
+ data,err:=os.ReadFile(s.instanceStorePath)
+ if err!=nil{return fmt.Errorf("读取 ACE 实例快照失败，无法确认目标实例: %w",err)}
+ var items []ace.Instance
+ if err=json.Unmarshal(data,&items);err!=nil{return fmt.Errorf("解析 ACE 实例快照失败: %w",err)}
+ for _,item:=range items{
+  if !strings.EqualFold(filepath.Clean(item.Path),filepath.Clean(path)){continue}
+  if !item.ManuallyVerified{return fmt.Errorf("目标 ACE 实例尚未人工核验，拒绝调整优先级")}
+  file,openErr:=os.Open(item.Path)
+  if openErr!=nil{return fmt.Errorf("打开已核验实例失败: %w",openErr)}
+  before,statErr:=file.Stat()
+  if statErr!=nil{_ = file.Close();return statErr}
+  if !before.Mode().IsRegular(){_ = file.Close();return fmt.Errorf("已核验实例路径不再指向普通文件")}
+  hash:=sha256.New()
+  if _,copyErr:=io.Copy(hash,file);copyErr!=nil{_ = file.Close();return copyErr}
+  after,afterErr:=file.Stat()
+  _ = file.Close()
+  if afterErr!=nil{return afterErr}
+  current,currentErr:=os.Stat(item.Path)
+  if currentErr!=nil{return currentErr}
+  if !os.SameFile(before,current)||before.Size()!=after.Size()||!before.ModTime().Equal(after.ModTime()){return fmt.Errorf("目标 ACE 文件在核验后发生变化，请重新扫描并核验")}
+  if hex.EncodeToString(hash.Sum(nil))!=item.SHA256{return fmt.Errorf("目标 ACE 文件哈希与人工核验记录不一致，请重新扫描")}
+  return nil
+ }
+ return fmt.Errorf("进程映像路径不属于最近一次成功扫描的 ACE 候选实例")
 }
