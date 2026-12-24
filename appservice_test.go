@@ -2,6 +2,8 @@ package main
 
 import (
 	"os"
+	"crypto/sha256"
+	"encoding/hex"
 	"path/filepath"
 	"testing"
 
@@ -71,14 +73,19 @@ func TestApplyProcessEventTracksLifecycleAndPIDReuse(t *testing.T) {
 func TestManualVerificationPersistsUntilFileChanges(t *testing.T) {
  service,cleanup:=newPersistenceTestService(t)
  defer cleanup()
- path:=`D:\Games\SGuard64.exe`
- items:=[]ace.Instance{{Path:path,SHA256:"hash-one"}}
+ path:=filepath.Join(t.TempDir(),"SGuard64.exe")
+ content:=[]byte("verified fixture")
+ if err:=os.WriteFile(path,content,0600);err!=nil{t.Fatalf("write fixture: %v",err)}
+ digest:=sha256.Sum256(content)
+ hash:=hex.EncodeToString(digest[:])
+ items:=[]ace.Instance{{Path:path,SHA256:hash}}
  if err:=service.compareAndPersistInstances(&items);err!=nil{t.Fatalf("persist initial instance: %v",err)}
  if err:=service.SetACEInstanceVerification(path,true);err!=nil{t.Fatalf("mark instance verified: %v",err)}
- items=[]ace.Instance{{Path:path,SHA256:"hash-one"}}
+ items=[]ace.Instance{{Path:path,SHA256:hash}}
  if err:=service.compareAndPersistInstances(&items);err!=nil{t.Fatalf("persist unchanged instance: %v",err)}
  if !items[0].ManuallyVerified || items[0].VerifiedAt=="" {t.Fatalf("manual verification was not preserved: %+v",items[0])}
- items=[]ace.Instance{{Path:path,SHA256:"hash-two"}}
+ if err:=os.WriteFile(path,[]byte("changed fixture"),0600);err!=nil{t.Fatalf("modify fixture: %v",err)}
+ items=[]ace.Instance{{Path:path,SHA256:"changed-hash"}}
  if err:=service.compareAndPersistInstances(&items);err!=nil{t.Fatalf("persist modified instance: %v",err)}
  if items[0].ManuallyVerified || items[0].VerifiedAt!="" {t.Fatalf("verification should be cleared after content changes: %+v",items[0])}
 }
