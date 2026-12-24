@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
     [ValidateSet("Setup", "Doctor", "Dev", "Build", "Test")]
     [string]$Mode = "Setup"
@@ -43,28 +43,27 @@ function Resolve-SystemToolchain {
     $script:NodeExe = $NodeCommand.Source
     $script:NpmCmd = $NpmCommand.Source
 
-    $GoVersionText = (& $GoExe version).Trim()
+    $script:GoVersionText = (& $GoExe version).Trim()
     if ($GoVersionText -notmatch 'go version go([0-9]+\.[0-9]+\.[0-9]+) windows/amd64') {
         throw "无法识别系统 Go 版本：$GoVersionText"
     }
     $GoVersion = [version]$Matches[1]
     $script:GoVersionText = $GoVersionText
-    if ($GoVersion -lt [version]"1.26.0") {
+    if ($GoVersion -lt [version]$Manifest.minimumVersions.go) {
         throw "系统 Go 版本 $GoVersion 过低，项目最低要求为 1.26.0。不会自动安装或覆盖系统 Go。"
     }
 
-    $NodeVersionText = (& $NodeExe --version).Trim().TrimStart([char]"v")
+    $script:NodeVersionText = (& $NodeExe --version).Trim().TrimStart([char]"v")
     $NodeVersion = [version]$NodeVersionText
     $script:NodeVersionText = $NodeVersionText
-    if ($NodeVersion -lt [version]"22.12.0") {
+    if ($NodeVersion -lt [version]$Manifest.minimumVersions.node) {
         throw "系统 Node.js 版本 $NodeVersionText 过低，项目最低要求为 22.12.0。不会自动安装或覆盖系统 Node.js。"
     }
 
-    $NpmVersionText = (& $NpmCmd --version).Trim()
+    $script:NpmVersionText = (& $NpmCmd --version).Trim()
     $NpmVersion = [version]$NpmVersionText
     $script:NpmVersionText = $NpmVersionText
-    $script:NpmVersionText = $NpmVersionText
-    if ($NpmVersion -lt [version]"10.9.0") {
+    if ($NpmVersion -lt [version]$Manifest.minimumVersions.npm) {
         throw "系统 npm 版本 $NpmVersionText 过低，项目最低要求为 10.9.0。不会自动安装或覆盖系统 npm。"
     }
 
@@ -87,7 +86,7 @@ try {
         throw "当前初始化脚本仅支持 Windows x64。"
     }
 
-    New-Item -ItemType Directory -Force -Path $ToolsRoot, $BinRoot, $DownloadRoot | Out-Null
+    New-Item -ItemType Directory -Force -Path $ToolsRoot, $BinRoot | Out-Null
     Resolve-SystemToolchain
 
     $env:PATH = $BinRoot + ";" + $env:PATH
