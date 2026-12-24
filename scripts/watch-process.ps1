@@ -1,13 +1,16 @@
 $ErrorActionPreference = 'Stop'
-$queries = @(
- "SELECT * FROM Win32_ProcessStartTrace WHERE ProcessName = 'RiotClientServices.exe'",
- "SELECT * FROM Win32_ProcessStartTrace WHERE ProcessName = 'LeagueClient.exe'"
+$targets = @(
+ @{Name='RiotClientServices.exe'; Role='candidate'},
+ @{Name='LeagueClient.exe'; Role='candidate'},
+ @{Name='SGuard64.exe'; Role='ace-reference'},
+ @{Name='SGuardSvc64.exe'; Role='ace-reference'}
 )
 $sourceIds = @()
 try {
- foreach ($query in $queries) {
+ foreach ($target in $targets) {
   $id = "ACEManager-" + [guid]::NewGuid().ToString('N')
-  Register-WmiEvent -Query $query -SourceIdentifier $id | Out-Null
+  $query = "SELECT * FROM Win32_ProcessStartTrace WHERE ProcessName = '$($target.Name)'"
+  Register-WmiEvent -Query $query -SourceIdentifier $id -MessageData $target.Role | Out-Null
   $sourceIds += $id
  }
  while ($true) {
@@ -25,7 +28,9 @@ try {
     if ($proc) { $path = $proc.ExecutablePath; break }
     Start-Sleep -Milliseconds 100
    }
-   [pscustomobject]@{processName=$name; processId=$processId; parentProcessId=$parent; sessionId=$session; executablePath=$path} | ConvertTo-Json -Compress
+   $role = 'candidate'
+   if ($name -in @('SGuard64.exe','SGuardSvc64.exe')) { $role = 'ace-reference' }
+   [pscustomobject]@{processName=$name; processId=$processId; parentProcessId=$parent; sessionId=$session; executablePath=$path; role=$role; observedAt=[DateTime]::UtcNow.ToString('o')} | ConvertTo-Json -Compress
   } finally {
    Remove-Event -EventIdentifier $event.EventIdentifier -ErrorAction SilentlyContinue
   }
