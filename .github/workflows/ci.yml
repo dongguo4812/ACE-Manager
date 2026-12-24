@@ -66,7 +66,7 @@ jobs:
         working-directory: build
         run: go run github.com/wailsapp/wails/v3/cmd/wails3@v3.2.0 generate icons -example
       - name: Generate Windows application icon
-        run: go run github.com/wailsapp/wails/v3/cmd/wails3@v3.2.0 generate icons -input build/appicon.png -windowsfilename build/windows/icon.ico
+        run: go run github.com/wailsapp/wails/v3/cmd/wails3@v3.2.0 generate icons -input build/appicon.png -windowsfilename build/windows/icon.ico -macfilename ""
       - name: Generate Windows application resources
         run: go run github.com/wailsapp/wails/v3/cmd/wails3@v3.2.0 generate syso -arch amd64 -icon build/windows/icon.ico -manifest build/windows/wails.exe.manifest -out wails_windows_amd64.syso
       - name: Create output directory
