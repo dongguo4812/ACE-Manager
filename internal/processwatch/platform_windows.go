@@ -56,8 +56,8 @@ try {
   }
   [Console]::Out.Flush()
 } catch {
-  [Console]::Error.WriteLine(('初始进程快照读取失败: ' + $_.Exception.Message))
-  [Console]::Error.Flush()
+  [pscustomobject]@{ type = 'diagnostic'; processName = 'ACE-WMI'; processId = [uint32]$PID; parentProcessId = [uint32]0; executablePath = ''; detail = ('初始进程快照读取失败: ' + $_.Exception.Message); timestamp = [DateTime]::UtcNow.ToString('o') } | ConvertTo-Json -Compress | ForEach-Object { [Console]::Out.WriteLine($_) }
+  [Console]::Out.Flush()
 }
 try {
   while ($true) {
