@@ -109,17 +109,47 @@ try {
     }
 
     Write-Step "整理并下载 Go 模块依赖..."
-    Invoke-Checked (Join-Path $GoRoot "bin\go.exe") @("mod", "tidy")
-    Invoke-Checked (Join-Path $GoRoot "bin\go.exe") @("mod", "verify")
+    $GoExe = Join-Path $GoRoot "bin\go.exe"
+    $PreviousGoProxy = $env:GOPROXY
+    try {
+        try {
+            Invoke-Checked $GoExe @("mod", "tidy")
+        }
+        catch {
+            Write-Step "Go 模块代理下载失败，临时切换 direct 重试；不会修改系统或用户环境变量。"
+            $env:GOPROXY = "direct"
+            Invoke-Checked $GoExe @("mod", "tidy")
+        }
+    }
+    finally {
+        if ($null -eq $PreviousGoProxy) { Remove-Item Env:GOPROXY -ErrorAction SilentlyContinue }
+        else { $env:GOPROXY = $PreviousGoProxy }
+    }
+    Invoke-Checked $GoExe @("mod", "verify")
 
-    $LockFile = Join-Path $Root "frontend\package-lock.json"
-    if (Test-Path $LockFile) {
-        Write-Step "按 package-lock.json 安装前端依赖..."
-        Invoke-Checked (Join-Path $NodeRoot "npm.cmd") @("ci", "--no-audit", "--no-fund") (Join-Path $Root "frontend")
+    $FrontendRoot = Join-Path $Root "frontend"
+    $LockFile = Join-Path $FrontendRoot "package-lock.json"
+    $InstalledLock = Join-Path $FrontendRoot "node_modules\.package-lock.json"
+    $InstallFrontend = $true
+    if ((Test-Path $LockFile) -and (Test-Path $InstalledLock)) {
+        $LockTime = (Get-Item -LiteralPath $LockFile).LastWriteTimeUtc
+        $InstalledTime = (Get-Item -LiteralPath $InstalledLock).LastWriteTimeUtc
+        if ($InstalledTime -ge $LockTime) {
+            & (Join-Path $NodeRoot "npm.cmd") ls --depth=0 --no-audit
+            $InstallFrontend = ($LASTEXITCODE -ne 0)
+        }
+    }
+
+    if ($InstallFrontend -and (Test-Path $LockFile)) {
+        Write-Step "按 package-lock.json 安装/修复前端依赖..."
+        Invoke-Checked (Join-Path $NodeRoot "npm.cmd") @("ci", "--no-audit", "--no-fund") $FrontendRoot
+    }
+    elseif ($InstallFrontend) {
+        Write-Step "首次安装前端依赖并生成 package-lock.json..."
+        Invoke-Checked (Join-Path $NodeRoot "npm.cmd") @("install", "--no-audit", "--no-fund") $FrontendRoot
     }
     else {
-        Write-Step "首次安装前端依赖并生成 package-lock.json..."
-        Invoke-Checked (Join-Path $NodeRoot "npm.cmd") @("install", "--no-audit", "--no-fund") (Join-Path $Root "frontend")
+        Write-Step "前端依赖与锁文件一致，跳过重复安装。"
     }
 
     Write-Step "安装固定版本的 Task 工具..."
