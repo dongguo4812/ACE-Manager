@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -143,7 +144,7 @@ func inspect(path string) (Instance, error) {
 	if !info.Mode().IsRegular() { return Instance{}, fmt.Errorf("候选路径不是普通文件") }
 	hash := sha256.New()
 	if _, err := file.Seek(0, 0); err != nil { return Instance{}, fmt.Errorf("定位文件失败: %w", err) }
-	if _, err := ioCopy(hash, file); err != nil { return Instance{}, fmt.Errorf("计算 SHA-256 失败: %w", err) }
+	if _, err := io.Copy(hash, file); err != nil { return Instance{}, fmt.Errorf("计算 SHA-256 失败: %w", err) }
 	item := Instance{
 		Path: path, Version: "无法读取", SHA256: hex.EncodeToString(hash.Sum(nil)),
 		Signature: "无法验证", SignatureStatus: SignatureUnverified,
@@ -174,26 +175,6 @@ func inspect(path string) (Instance, error) {
 		}
 	}
 	return item, nil
-}
-
-// ioCopy is kept small so inspection errors can be annotated at the call site.
-func ioCopy(dst interface{ Write([]byte) (int, error) }, src interface{ Read([]byte) (int, error) }) (int64, error) {
-	var total int64
-	buf := make([]byte, 128*1024)
-	for {
-		n, readErr := src.Read(buf)
-		if n > 0 {
-			written, writeErr := dst.Write(buf[:n])
-			total += int64(written)
-			if writeErr != nil { return total, writeErr }
-			if written != n { return total, fmt.Errorf("短写入") }
-		}
-		if readErr != nil {
-			if errors.Is(readErr, os.ErrClosed) { return total, readErr }
-			if readErr.Error() == "EOF" { return total, nil }
-			return total, readErr
-		}
-	}
 }
 
 func readWindowsEvidence(path string) (signatureEvidence, error) {
