@@ -231,7 +231,18 @@ try {
     $WailsCli = Join-Path $BinRoot "wails3.exe"
     Write-Step "安装/更新 Wails $WailsVersion CLI 到项目 .tools\\bin..."
     Write-Step "Go 模块缓存：$GoModuleCache"
-    Invoke-Checked $GoExe @("install", "github.com/wailsapp/wails/v3/cmd/wails3@v$WailsVersion")
+    # Wails v3.2.0 在部分 GOPROXY 镜像上元数据请求会长时间等待后返回 404。
+    # 安装 CLI 时直接走模块声明的 VCS 源，避免在不可用的代理端点反复等待。
+    $PreviousWailsGoProxy = $env:GOPROXY
+    try {
+        $env:GOPROXY = "direct"
+        Write-Step "Wails CLI 使用 GOPROXY=direct 获取模块；正在输出 Go 下载/编译详情..."
+        Invoke-Checked $GoExe @("install", "-x", "github.com/wailsapp/wails/v3/cmd/wails3@v$WailsVersion")
+    }
+    finally {
+        if ($null -eq $PreviousWailsGoProxy) { Remove-Item Env:GOPROXY -ErrorAction SilentlyContinue }
+        else { $env:GOPROXY = $PreviousWailsGoProxy }
+    }
     if (-not (Test-Path -LiteralPath $WailsCli)) {
         throw "Wails CLI 安装后仍未找到：$WailsCli"
     }
