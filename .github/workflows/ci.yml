@@ -47,6 +47,6 @@ jobs:
       - name: Create output directory
         run: New-Item -ItemType Directory -Force -Path bin | Out-Null
       - name: Build Windows desktop application
-        run: go build -o bin/ACE-Manager.exe .
+        run: go build -ldflags "-H windowsgui" -o bin/ACE-Manager.exe .
         env:
           CGO_ENABLED: "0"
