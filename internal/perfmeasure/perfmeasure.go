@@ -1,0 +1,43 @@
+package perfmeasure
+
+import (
+ "fmt"
+ "time"
+)
+
+type Sample struct {
+ PID uint32 `json:"pid"`
+ CapturedAt time.Time `json:"capturedAt"`
+ CPUTime100ns uint64 `json:"cpuTime100ns"`
+ ReadBytes uint64 `json:"readBytes"`
+ WriteBytes uint64 `json:"writeBytes"`
+ ReadOperations uint64 `json:"readOperations"`
+ WriteOperations uint64 `json:"writeOperations"`
+}
+
+type Delta struct {
+ Elapsed time.Duration `json:"elapsed"`
+ CPUPercent float64 `json:"cpuPercent"`
+ ReadBytesPerSecond float64 `json:"readBytesPerSecond"`
+ WriteBytesPerSecond float64 `json:"writeBytesPerSecond"`
+ ReadOperationsPerSecond float64 `json:"readOperationsPerSecond"`
+ WriteOperationsPerSecond float64 `json:"writeOperationsPerSecond"`
+}
+
+func Capture(pid uint32)(Sample,error){return capturePlatform(pid)}
+
+func Compare(before,after Sample)(Delta,error){
+ if before.PID==0||before.PID!=after.PID{return Delta{},fmt.Errorf("性能样本 PID 不匹配")}
+ elapsed:=after.CapturedAt.Sub(before.CapturedAt)
+ if elapsed<=0{return Delta{},fmt.Errorf("性能样本时间间隔无效")}
+ if after.CPUTime100ns<before.CPUTime100ns||after.ReadBytes<before.ReadBytes||after.WriteBytes<before.WriteBytes||after.ReadOperations<before.ReadOperations||after.WriteOperations<before.WriteOperations{return Delta{},fmt.Errorf("进程性能计数器发生回退，可能进程已重启或 PID 已复用")}
+ seconds:=elapsed.Seconds()
+ return Delta{
+  Elapsed:elapsed,
+  CPUPercent:float64(after.CPUTime100ns-before.CPUTime100ns)*10000/float64(elapsed.Nanoseconds()),
+  ReadBytesPerSecond:float64(after.ReadBytes-before.ReadBytes)/seconds,
+  WriteBytesPerSecond:float64(after.WriteBytes-before.WriteBytes)/seconds,
+  ReadOperationsPerSecond:float64(after.ReadOperations-before.ReadOperations)/seconds,
+  WriteOperationsPerSecond:float64(after.WriteOperations-before.WriteOperations)/seconds,
+ },nil
+}
