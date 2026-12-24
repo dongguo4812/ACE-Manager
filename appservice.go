@@ -170,6 +170,7 @@ func(s *AppService)SetACEInstanceVerification(path string,verified bool)error{
 type PerformanceMeasurement struct{
  ProcessName string `json:"processName"`
  ProcessID uint32 `json:"processId"`
+ ProcessIdentity string `json:"processIdentity"`
  ExecutablePath string `json:"executablePath"`
  ElapsedMilliseconds int64 `json:"elapsedMilliseconds"`
  CPUPercent float64 `json:"cpuPercent"`
@@ -232,6 +233,7 @@ func(s *AppService)MeasureACEPerformance()([]PerformanceMeasurement,error){
   results[i].ReadOperationsPerSecond=delta.ReadOperationsPerSecond
   results[i].WriteOperationsPerSecond=delta.WriteOperationsPerSecond
   results[i].MeasuredAt=last.CapturedAt.UTC().Format(time.RFC3339Nano)
+  results[i].ProcessIdentity=fmt.Sprintf("%d",last.CreationTime100ns)
   results[i].AffinityMask=last.AffinityMask
   results[i].SystemAffinityMask=last.SystemAffinityMask
   results[i].AffinityAvailable=last.AffinityAvailable
