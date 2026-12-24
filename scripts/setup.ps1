@@ -179,8 +179,8 @@ try {
     switch ($Mode) {
         "Dev" {
             Write-Step "启动 Wails 开发环境..."
-            $Port = if ($env:WAILS_VITE_PORT) { $env:WAILS_VITE_PORT } else { "9245" }
-            Invoke-Checked $GoExe @("run", "github.com/wailsapp/wails/v3/cmd/wails3@v$($Manifest.tools.wails)", "dev", "-config", "./build/config.yml", "-port", $Port)
+            $Port = if ($env:WAILS_VITE_PORT) { $env:WAILS_VITE_PORT } else { "8770" }
+            Invoke-Checked $GoExe @("run", "github.com/wailsapp/wails/v3/cmd/wails3@v$($Manifest.recommendedVersions.wails)", "dev", "-config", "./build/config.yml", "-port", $Port)
         }
         "Build" {
             Write-Step "构建 Windows 桌面应用..."
