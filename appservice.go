@@ -63,7 +63,7 @@ func(s *AppService)StartProcessMonitor()error{
   s.logger.Error("进程监听器异常","error",watchErr)
  })
  if err!=nil{s.monitorMu.Lock();s.monitorStatus.State="error";s.monitorStatus.Error=err.Error();s.monitorMu.Unlock();s.logger.Error("启动进程监控失败","error",err);return err}
- s.monitorMu.Lock();s.processMonitor=monitor;s.monitorStatus.Error="";s.monitorMu.Unlock()
+ s.monitorMu.Lock();s.processMonitor=monitor;s.monitorMu.Unlock()
  s.logger.Info("进程生命周期监控已启动","mechanism","WMI Win32_ProcessStartTrace/StopTrace")
  return nil
 }
