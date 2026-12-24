@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {computed,onMounted,onUnmounted,ref} from "vue";
+import {computed,onMounted,onUnmounted,ref,watch} from "vue";
 import {AppService} from "../bindings/github.com/dongguo4812/ACE-Manager";
 type PageKey="overview"|"instances"|"monitor"|"optimizer"|"settings";
 type ACEInstance={path:string;version:string;sha256:string;signature:string;signatureStatus:string;signer:string;signatureDetail:string;change?:string;previousSha256?:string;manuallyVerified:boolean;verifiedAt?:string};
@@ -15,13 +15,14 @@ const monitorButtonDisabled=computed(()=>monitorStatus.value.state==="starting"|
 const navItems:{key:PageKey;label:string;icon:string;hint?:string}[]=[{key:"overview",label:"概览",icon:"◫"},{key:"instances",label:"ACE 实例",icon:"▣"},{key:"monitor",label:"进程监控",icon:"⌁",hint:"开发中"},{key:"optimizer",label:"性能优化",icon:"◈",hint:"开发中"},{key:"settings",label:"日志与设置",icon:"⚙"}];
 onMounted(async()=>{try{const s=await AppService.GetLogSettings();retentionDays.value=s.retentionDays;logDirectory.value=s.logDirectory}catch(e){console.error("加载日志设置失败",e)}});
 onUnmounted(()=>{if(pollHandle)clearInterval(pollHandle);if(monitorPollHandle)clearInterval(monitorPollHandle)});
+watch(activePage,page=>{if(page==="optimizer"&&monitorStatus.value.state==="running")void measurePerformance()});
 function addScanRoot(){const v=customRoot.value.trim();if(v&&!scanRoots.value.some(x=>x.toLowerCase()===v.toLowerCase()))scanRoots.value.push(v);customRoot.value=""}
 function removeScanRoot(v:string){scanRoots.value=scanRoots.value.filter(x=>x!==v)}
 async function startScan(){if(scanning.value)return;scanError.value="";scanStatus.value=null;try{const id=await AppService.StartACEScan(scanRoots.value);await refreshScan(id);if(pollHandle)clearInterval(pollHandle);pollHandle=setInterval(()=>void refreshScan(id),500)}catch(e){scanError.value=String(e)}}
 async function refreshScan(id:string){try{const s=await AppService.GetACEScanStatus(id);scanStatus.value=s;if(s.state!=="running"&&pollHandle){clearInterval(pollHandle);pollHandle=undefined}}catch(e){scanError.value=String(e);if(pollHandle)clearInterval(pollHandle);pollHandle=undefined}}
 async function cancelScan(){if(scanStatus.value&&scanning.value){try{await AppService.CancelACEScan(scanStatus.value.id)}catch(e){scanError.value=String(e)}}}
 async function refreshMonitor(){try{monitorStatus.value=await AppService.GetProcessMonitorStatus();if((monitorStatus.value.state==="stopped"||monitorStatus.value.state==="error")&&monitorPollHandle){clearInterval(monitorPollHandle);monitorPollHandle=undefined}}catch(e){monitorStatus.value.error=String(e)}}
-async function startMonitor(){try{await AppService.StartProcessMonitor();await refreshMonitor();if(monitorPollHandle)clearInterval(monitorPollHandle);monitorPollHandle=setInterval(()=>void refreshMonitor(),500)}catch(e){monitorStatus.value.error=String(e);await refreshMonitor()}}
+async function startMonitor(){try{await AppService.StartProcessMonitor();await refreshMonitor();if(monitorPollHandle)clearInterval(monitorPollHandle);monitorPollHandle=setInterval(()=>void refreshMonitor(),500);if(activePage.value==="optimizer")await measurePerformance()}catch(e){monitorStatus.value.error=String(e);await refreshMonitor()}}
 async function stopMonitor(){try{await AppService.StopProcessMonitor();await refreshMonitor()}catch(e){monitorStatus.value.error=String(e)}}
 async function toggleMonitor(){if(monitorButtonDisabled.value)return;if(monitorStatus.value.state==="running"){await stopMonitor()}else{await startMonitor()}}
 function processEventTime(value:string){try{return new Date(value).toLocaleString()}catch{return value}}
