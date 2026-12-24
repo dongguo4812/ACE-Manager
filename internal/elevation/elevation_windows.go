@@ -25,16 +25,16 @@ import (
 const helperArgument = "--ace-elevated-helper"
 
 type request struct {
-	Command          string \`json:"command"\`
-	PID              uint32 \`json:"pid,omitempty"\`
-	CreationTime     uint64 \`json:"creationTime,omitempty"\`
-	PriorityClass    uint32 \`json:"priorityClass,omitempty"\`
+	Command          string `json:"command"`
+	PID              uint32 `json:"pid,omitempty"`
+	CreationTime     uint64 `json:"creationTime,omitempty"`
+	PriorityClass    uint32 `json:"priorityClass,omitempty"`
 }
 
 type response struct {
-	OK     bool                 \`json:"ok"\`
-	Error  string               \`json:"error,omitempty"\`
-	Events []processwatch.Event \`json:"events,omitempty"\`
+	OK     bool                 `json:"ok"`
+	Error  string               `json:"error,omitempty"`
+	Events []processwatch.Event `json:"events,omitempty"`
 }
 
 type connection struct {
