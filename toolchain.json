@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "platform": "windows",
+  "architecture": "amd64",
+  "tools": {
+    "go": "1.27.3",
+    "node": "22.14.0",
+    "npm": "10.9.2",
+    "wails": "3.2.0",
+    "task": "3.43.3"
+  },
+  "cache": {
+    "scope": "project",
+    "directory": ".tools"
+  }
+}
