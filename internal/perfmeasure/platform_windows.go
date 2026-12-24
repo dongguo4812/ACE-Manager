@@ -45,19 +45,20 @@ const (
 )
 
 func capturePlatform(pid uint32)(Sample,error){
- handle,_,callErr:=procOpenProcess.Call(processQueryInformation,0,uintptr(pid))
+ handle,_,callErr:=procOpenProcess.Call(processQueryLimitedInformation,0,uintptr(pid))
  if handle==0{return Sample{},fmt.Errorf("打开进程 %d 失败（只读查询权限）: %w",pid,callErr)}
  defer procCloseHandle.Call(handle)
  var creation,exit,kernel,user filetime
  ok,_,callErr:=procGetProcessTimes.Call(handle,uintptr(unsafe.Pointer(&creation)),uintptr(unsafe.Pointer(&exit)),uintptr(unsafe.Pointer(&kernel)),uintptr(unsafe.Pointer(&user)))
  if ok==0{return Sample{},fmt.Errorf("读取进程 %d CPU 时间失败: %w",pid,callErr)}
  var counters ioCounters
- ok,_,callErr=procGetProcessIoCounters.Call(handle,uintptr(unsafe.Pointer(&counters)))
- if ok==0{return Sample{},fmt.Errorf("读取进程 %d I/O 计数失败: %w",pid,callErr)}
+ ioOK,_,ioErr:=procGetProcessIoCounters.Call(handle,uintptr(unsafe.Pointer(&counters)))
  cpu:=filetimeValue(kernel)+filetimeValue(user)
  var processMask,systemMask uintptr
  affinityOK,_,_:=procGetProcessAffinityMask.Call(handle,uintptr(unsafe.Pointer(&processMask)),uintptr(unsafe.Pointer(&systemMask)))
- return Sample{PID:pid,CapturedAt:time.Now(),CreationTime100ns:filetimeValue(creation),CPUTime100ns:cpu,ReadBytes:counters.ReadTransferCount,WriteBytes:counters.WriteTransferCount,ReadOperations:counters.ReadOperationCount,WriteOperations:counters.WriteOperationCount,AffinityMask:uint64(processMask),SystemAffinityMask:uint64(systemMask),AffinityAvailable:affinityOK!=0},nil
+ sample:=Sample{PID:pid,CapturedAt:time.Now(),CreationTime100ns:filetimeValue(creation),CPUTime100ns:cpu,AffinityMask:uint64(processMask),SystemAffinityMask:uint64(systemMask),AffinityAvailable:affinityOK!=0,IOAvailable:ioOK!=0}
+ if ioOK!=0{sample.ReadBytes=counters.ReadTransferCount;sample.WriteBytes=counters.WriteTransferCount;sample.ReadOperations=counters.ReadOperationCount;sample.WriteOperations=counters.WriteOperationCount}else{sample.IOError=fmt.Sprintf("读取进程 %d I/O 计数失败（PROCESS_QUERY_INFORMATION 权限不足）: %v",pid,ioErr)}
+ return sample,nil
 }
 
 
