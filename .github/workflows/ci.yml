@@ -19,10 +19,16 @@ jobs:
         run: |
           $tokens = $null
           $parseErrors = $null
-          [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD "scripts/setup.ps1"), [ref]$tokens, [ref]$parseErrors) | Out-Null
-          if ($parseErrors.Count -gt 0) {
-            $parseErrors | Format-List *
-            exit 1
+          $scripts = @("scripts/setup.ps1", "scripts/generate-windows-resources.ps1")
+          foreach ($script in $scripts) {
+            $tokens = $null
+            $parseErrors = $null
+            [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD $script), [ref]$tokens, [ref]$parseErrors) | Out-Null
+            if ($parseErrors.Count -gt 0) {
+              Write-Error "PowerShell syntax validation failed: $script"
+              $parseErrors | Format-List *
+              exit 1
+            }
           }
       - name: Validate Windows elevation manifest
         shell: powershell
