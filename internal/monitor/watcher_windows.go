@@ -11,6 +11,7 @@ import (
 )
 
 type ProcessStart struct {
+ EventType string
  ProcessName string
  ProcessID uint32
  ParentProcessID uint32
@@ -34,8 +35,8 @@ func Watch() error {
    fmt.Fprintf(os.Stderr, "invalid event: %v: %s\n", err, scanner.Text())
    continue
   }
-  fmt.Printf("%s role=%s name=%s pid=%d parent=%d session=%d path=%s\n",
-   event.ObservedAt, event.Role, event.ProcessName, event.ProcessID, event.ParentProcessID, event.SessionID, event.ExecutablePath)
+  fmt.Printf("%s event=%s role=%s name=%s pid=%d parent=%d session=%d path=%s\n",
+   event.ObservedAt, event.EventType, event.Role, event.ProcessName, event.ProcessID, event.ParentProcessID, event.SessionID, event.ExecutablePath)
  }
  waitErr := cmd.Wait()
  if err := scanner.Err(); err != nil { return err }
