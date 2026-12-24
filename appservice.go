@@ -293,7 +293,7 @@ func(s *AppService)restorePriorityLocked(pid uint32)error{
   return nil
  }
  if state.PriorityClass==record.AppliedPriority{
-  if err=elevation.SetPriorityClass(pid,record.CreationTime100ns,record.OriginalPriority);err!=nil{return err}
+  if err=elevation.RestorePriorityClass(pid,record.CreationTime100ns,record.OriginalPriority);err!=nil{return err}
  }else{
   s.logger.Warn("跳过优先级恢复：当前值已被外部修改","pid",pid,"current_priority",state.PriorityClass)
  }
