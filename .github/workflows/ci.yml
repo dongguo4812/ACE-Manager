@@ -48,7 +48,7 @@ jobs:
         working-directory: frontend
         run: npm install
       - name: Resolve Go dependencies
-        run: go mod download
+        run: go mod tidy
       - name: Generate bindings
         run: go run github.com/wailsapp/wails/v3/cmd/wails3@v3.2.0 generate bindings -ts
       - name: Build frontend
