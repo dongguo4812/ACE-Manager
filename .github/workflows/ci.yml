@@ -29,7 +29,7 @@ jobs:
           go-version: "1.27.5"
           cache: true
       - name: Resolve Go dependencies
-        run: go mod tidy
+        run: go mod download
       - name: Test Go packages
         run: go test ./...
 
@@ -46,9 +46,9 @@ jobs:
           node-version: "22.14.0"
       - name: Install frontend dependencies
         working-directory: frontend
-        run: npm install
+        run: npm ci
       - name: Resolve Go dependencies
-        run: go mod tidy
+        run: go mod download
       - name: Generate bindings
         run: go run github.com/wailsapp/wails/v3/cmd/wails3@v3.2.0 generate bindings -ts
       - name: Build frontend
