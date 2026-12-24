@@ -165,7 +165,7 @@ try {
         "Dev" {
             Write-Step "启动 Wails 开发环境..."
             $Port = if ($env:WAILS_VITE_PORT) { $env:WAILS_VITE_PORT } else { "9245" }
-            Invoke-Checked (Join-Path $GoRoot "bin\\go.exe") @("run", "github.com/wailsapp/wails/v3/cmd/wails3@v$($Manifest.tools.wails)", "dev", "-config", "./build/config.yml", "-port", $Port)
+            Invoke-Checked (Join-Path $GoRoot "bin\go.exe") @("run", "github.com/wailsapp/wails/v3/cmd/wails3@v$($Manifest.tools.wails)", "dev", "-config", "./build/config.yml", "-port", $Port)
         }
         "Build" {
             Write-Step "构建 Windows 桌面应用..."
@@ -174,7 +174,7 @@ try {
         "Test" {
             Write-Step "运行 Go 自动化测试..."
             $env:CGO_ENABLED = "0"
-            Invoke-Checked (Join-Path $GoRoot "bin\\go.exe") @("test", "./...")
+            Invoke-Checked (Join-Path $GoRoot "bin\go.exe") @("test", "./...")
         }
     }
 }
