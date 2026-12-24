@@ -78,3 +78,38 @@
 ## 开发约定
 
 每个阶段都必须有后端实现、结构化日志、自动化测试和明确验收条件。CI 只证明对应环境的编译/测试结果；Windows 实机窗口、进程链路和 ACE 启动行为必须在目标电脑验证后才能标记完成。所有 Git 提交说明和项目 Markdown 文档均使用中文。
+
+## Windows 开发环境与依赖安装
+
+项目使用根目录的 `toolchain.json` 统一声明开发工具版本：
+
+- Go：`1.27.3`
+- Node.js：`22.14.0`
+- npm：`10.9.2`
+- Wails CLI：`3.2.0`
+- Task：`3.43.3`
+
+### 初始化与日常命令
+
+在仓库根目录执行：
+
+- `task setup`：下载项目固定版本的 Go、Node.js，安装 Go 模块和前端 npm 依赖，安装 Task，生成 Wails TypeScript 绑定。
+- `task doctor`：检查项目本地工具链、Go 模块校验和前端依赖安装状态。
+- `task dev`：自动初始化/校验依赖后启动桌面开发环境。
+- `task build`：自动初始化/校验依赖后构建 Windows 桌面应用。
+- `task test`：自动初始化/校验依赖后运行 Go 测试。
+
+如果电脑尚未安装 Task，可直接在仓库根目录运行：
+`powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\\scripts\\setup.ps1 -Mode Setup`
+完成后可通过项目目录 `.tools\\bin\\task.exe` 执行 Task 任务。
+
+### 隔离与锁定规则
+
+- Go、Node.js、npm、Task 和缓存放在仓库的 `.tools` 目录，不写入系统 PATH，不覆盖用户已安装的全局工具。
+- Wails CLI 通过 Go 模块版本 `v3.2.0` 调用，不依赖 PATH 中可能存在的旧版 `wails3.exe`。
+- Go 模块由 `go.mod` / `go.sum` 管理；前端直接依赖在 `frontend/package.json` 中固定精确版本，并由 `frontend/package-lock.json` 锁定传递依赖。
+- 首次 `task setup` 会生成尚未存在的 `go.sum` 和 `frontend/package-lock.json`。首次初始化后应将这两个锁文件提交到 Git；后续初始化会使用锁文件验证/安装依赖。
+- `.tools`、下载缓存、Go 构建缓存和 npm 缓存不提交到 Git。
+- Go 模块代理失败时，初始化脚本只在当前进程内临时尝试 `GOPROXY=direct`，结束后恢复原环境变量，不修改系统或用户设置。
+- 初始化需要访问 Go 官方下载站、Node.js 官方下载站、GitHub Go 模块源和 npm registry。网络策略阻断这些站点时会明确报错，不会静默跳过依赖。
+
