@@ -12,7 +12,7 @@ $Root = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $ManifestPath = Join-Path $Root "toolchain.json"
 $Manifest = Get-Content -LiteralPath $ManifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
 $ToolsRoot = Join-Path $Root ".tools"
-$GoRoot = Join-Path $ToolsRoot "go"
+$GoRoot = Join-Path $ToolsRoot ("go-" + $Manifest.tools.go)
 $NodeRoot = Join-Path $ToolsRoot ("node-" + $Manifest.tools.node)
 $BinRoot = Join-Path $ToolsRoot "bin"
 $DownloadRoot = Join-Path $ToolsRoot "downloads"
@@ -40,8 +40,15 @@ function Install-Go {
         Remove-Item -LiteralPath $Archive -Force
         throw "Go 安装包 SHA-256 校验失败，已拒绝解压。"
     }
-    Expand-Archive -LiteralPath $Archive -DestinationPath $ToolsRoot -Force
-    if (-not (Test-Path $GoExe)) { throw "Go 安装包解压后未找到 go.exe。" }
+    $TempRoot = Join-Path $ToolsRoot "go-extract"
+    if (Test-Path $TempRoot) { Remove-Item -LiteralPath $TempRoot -Recurse -Force }
+    Expand-Archive -LiteralPath $Archive -DestinationPath $TempRoot -Force
+    $ExtractedGo = Join-Path $TempRoot "go"
+    if (-not (Test-Path (Join-Path $ExtractedGo "bin\\go.exe"))) { throw "Go 安装包解压后未找到 go.exe。" }
+    if (Test-Path $GoRoot) { Remove-Item -LiteralPath $GoRoot -Recurse -Force }
+    Move-Item -LiteralPath $ExtractedGo -Destination $GoRoot
+    Remove-Item -LiteralPath $TempRoot -Recurse -Force
+    if (-not (Test-Path $GoExe)) { throw "Go 安装包安装后未找到 go.exe。" }
 }
 
 function Install-Node {
