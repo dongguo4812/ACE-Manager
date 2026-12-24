@@ -48,18 +48,21 @@ function Resolve-SystemToolchain {
         throw "无法识别系统 Go 版本：$GoVersionText"
     }
     $GoVersion = [version]$Matches[1]
+    $script:GoVersionText = $GoVersionText
     if ($GoVersion -lt [version]"1.26.0") {
         throw "系统 Go 版本 $GoVersion 过低，项目最低要求为 1.26.0。不会自动安装或覆盖系统 Go。"
     }
 
     $NodeVersionText = (& $NodeExe --version).Trim().TrimStart([char]"v")
     $NodeVersion = [version]$NodeVersionText
+    $script:NodeVersionText = $NodeVersionText
     if ($NodeVersion -lt [version]"22.12.0") {
         throw "系统 Node.js 版本 $NodeVersionText 过低，项目最低要求为 22.12.0。不会自动安装或覆盖系统 Node.js。"
     }
 
     $NpmVersionText = (& $NpmCmd --version).Trim()
     $NpmVersion = [version]$NpmVersionText
+    $script:NpmVersionText = $NpmVersionText
     if ($NpmVersion -lt [version]"10.9.0") {
         throw "系统 npm 版本 $NpmVersionText 过低，项目最低要求为 10.9.0。不会自动安装或覆盖系统 npm。"
     }
@@ -92,17 +95,16 @@ try {
     New-Item -ItemType Directory -Force -Path $env:npm_config_cache | Out-Null
 
     if ($Mode -eq "Doctor") {
-        Write-Step "Go $GoVersion；Node.js v$NodeVersion；npm $NpmVersion"
+        Write-Step "Go $GoVersionText；Node.js v$NodeVersionText；npm $NpmVersionText"
         if (-not (Test-Path (Join-Path $Root "go.sum"))) { throw "go.sum 不存在；请运行 task setup 生成并锁定 Go 依赖。" }
         if (-not (Test-Path (Join-Path $Root "frontend\package-lock.json"))) { throw "前端 package-lock.json 不存在；请运行 task setup 生成依赖锁文件。" }
-        Invoke-Checked (Join-Path $GoRoot "bin\go.exe") @("mod", "verify")
+        Invoke-Checked $GoExe @("mod", "verify")
         Invoke-Checked $NpmCmd @("ls", "--depth=0") (Join-Path $Root "frontend")
         Write-Step "环境检查通过。"
         exit 0
     }
 
     Write-Step "整理并下载 Go 模块依赖..."
-    $GoExe = Join-Path $GoRoot "bin\go.exe"
     $PreviousGoProxy = $env:GOPROXY
     try {
         try {
@@ -141,22 +143,22 @@ try {
         }
         catch {
             Write-Step "依赖锁文件与 package.json 不一致，重新生成锁文件并安装..."
-            Invoke-Checked (Join-Path $NodeRoot "npm.cmd") @("install", "--no-audit", "--no-fund") $FrontendRoot
+            Invoke-Checked $NpmCmd @("install", "--no-audit", "--no-fund") $FrontendRoot
         }
     }
     elseif ($InstallFrontend) {
         Write-Step "首次安装前端依赖并生成 package-lock.json..."
-        Invoke-Checked (Join-Path $NodeRoot "npm.cmd") @("install", "--no-audit", "--no-fund") $FrontendRoot
+        Invoke-Checked $NpmCmd @("install", "--no-audit", "--no-fund") $FrontendRoot
     }
     else {
         Write-Step "前端依赖与锁文件一致，跳过重复安装。"
     }
 
     Write-Step "安装固定版本的 Task 工具..."
-    Invoke-Checked (Join-Path $GoRoot "bin\go.exe") @("install", "github.com/go-task/task/v3/cmd/task@v$($Manifest.tools.task)")
+    Invoke-Checked $GoExe @("install", "github.com/go-task/task/v3/cmd/task@v$($Manifest.tools.task)")
 
     Write-Step "生成 Wails 3.2.0 前端绑定..."
-    Invoke-Checked (Join-Path $GoRoot "bin\go.exe") @("run", "github.com/wailsapp/wails/v3/cmd/wails3@v$($Manifest.tools.wails)", "generate", "bindings", "-ts", "-clean=true")
+    Invoke-Checked $GoExe @("run", "github.com/wailsapp/wails/v3/cmd/wails3@v$($Manifest.tools.wails)", "generate", "bindings", "-ts", "-clean=true")
 
     Write-Step "初始化完成。Go、Node.js、npm 复用系统已有安装；仅项目工具与缓存使用 .tools 目录。"
     Write-Step "首次初始化生成的 go.sum 与 frontend/package-lock.json 应提交到版本库，以便后续严格复现。"
@@ -165,7 +167,7 @@ try {
         "Dev" {
             Write-Step "启动 Wails 开发环境..."
             $Port = if ($env:WAILS_VITE_PORT) { $env:WAILS_VITE_PORT } else { "9245" }
-            Invoke-Checked (Join-Path $GoRoot "bin\go.exe") @("run", "github.com/wailsapp/wails/v3/cmd/wails3@v$($Manifest.tools.wails)", "dev", "-config", "./build/config.yml", "-port", $Port)
+            Invoke-Checked $GoExe @("run", "github.com/wailsapp/wails/v3/cmd/wails3@v$($Manifest.tools.wails)", "dev", "-config", "./build/config.yml", "-port", $Port)
         }
         "Build" {
             Write-Step "构建 Windows 桌面应用..."
@@ -174,7 +176,7 @@ try {
         "Test" {
             Write-Step "运行 Go 自动化测试..."
             $env:CGO_ENABLED = "0"
-            Invoke-Checked (Join-Path $GoRoot "bin\go.exe") @("test", "./...")
+            Invoke-Checked $GoExe @("test", "./...")
         }
     }
 }
