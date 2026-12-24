@@ -41,5 +41,9 @@ jobs:
       - name: Build frontend
         working-directory: frontend
         run: npm run build
+      - name: Create output directory
+        run: New-Item -ItemType Directory -Force -Path bin | Out-Null
       - name: Build Windows desktop application
         run: go build -o bin/ACE-Manager.exe .
+        env:
+          CGO_ENABLED: "0"
