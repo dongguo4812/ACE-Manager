@@ -14,11 +14,6 @@ tasks:
     cmds:
       - powershell.exe -NoProfile -ExecutionPolicy Bypass -File ./scripts/setup.ps1 -Mode Setup
 
-  doctor:
-    summary: 检查项目本地工具链、依赖锁文件与安装状态
-    cmds:
-      - powershell.exe -NoProfile -ExecutionPolicy Bypass -File ./scripts/setup.ps1 -Mode Doctor
-
   dev:
     summary: 直接启动 Wails 桌面开发环境，不执行环境检测
     cmds:
