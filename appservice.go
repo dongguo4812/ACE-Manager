@@ -325,9 +325,8 @@ func(s *AppService)restorePersistedPriorities()error{
  if err!=nil{return err}
  if err=json.Unmarshal(data,&s.priorityRestore);err!=nil{return fmt.Errorf("解析优先级恢复记录失败: %w",err)}
  if s.priorityRestore==nil{s.priorityRestore=map[uint32]priorityRestoreRecord{}}
- var firstErr error
- for pid:=range s.priorityRestore{if restoreErr:=s.restorePriorityLocked(pid);restoreErr!=nil&&firstErr==nil{firstErr=restoreErr}}
- return firstErr
+ // 启动时只载入恢复记录，不自动触发 UAC；用户执行需要管理员权限的操作后复用同一 Helper。
+ return nil
 }
 
 
