@@ -49,7 +49,7 @@ func ParseEvent(line string) (Event, error) {
 	if err := json.Unmarshal([]byte(strings.TrimSpace(line)), &event); err != nil {
 		return Event{}, fmt.Errorf("解析进程事件失败: %w", err)
 	}
-	if event.Type != "start" && event.Type != "stop" {
+	if event.Type != "start" && event.Type != "stop" && event.Type != "ready" {
 		return Event{}, fmt.Errorf("未知进程事件类型: %s", event.Type)
 	}
 	if event.ProcessID == 0 || strings.TrimSpace(event.ProcessName) == "" {
