@@ -3,10 +3,10 @@ package processwatch
 import "testing"
 
 func TestParseEvent(t *testing.T) {
-	line := `{"type":"start","processName":"LeagueClient.exe","processId":1234,"parentProcessId":567,"executablePath":"D:\\Riot Games\\LeagueClient.exe","timestamp":"2026-12-24T10:00:00Z"}`
+	line := `{"type":"start","processName":"LeagueClient.exe","processId":1234,"parentProcessId":567,"parentProcessName":"RiotClientServices.exe","parentExecutablePath":"C:\\\\Riot\\\\RiotClientServices.exe","executablePath":"D:\\Riot Games\\LeagueClient.exe","timestamp":"2026-12-24T10:00:00Z"}`
 	event, err := ParseEvent(line)
 	if err != nil { t.Fatalf("ParseEvent() error = %v", err) }
-	if event.ProcessID != 1234 || event.ParentProcessID != 567 || event.Type != "start" { t.Fatalf("unexpected event: %+v", event) }
+	if event.ProcessID != 1234 || event.ParentProcessID != 567 || event.ParentProcessName != "RiotClientServices.exe" || event.ParentExecutablePath == "" || event.Type != "start" { t.Fatalf("unexpected event: %+v", event) }
 }
 
 func TestParseEventRejectsInvalidInput(t *testing.T) {
