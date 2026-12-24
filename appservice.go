@@ -110,6 +110,9 @@ func applyProcessEvent(status *ProcessMonitorStatus,event processwatch.Event){
   for i:=len(status.ActiveProcesses)-1;i>=0;i-- {
    active:=status.ActiveProcesses[i]
    if active.ProcessID==event.ProcessID && strings.EqualFold(active.ProcessName,event.ProcessName) {
+    activeAt,activeErr:=time.Parse(time.RFC3339Nano,active.Timestamp)
+    stopAt,stopErr:=time.Parse(time.RFC3339Nano,event.Timestamp)
+    if activeErr==nil&&stopErr==nil&&stopAt.Before(activeAt){return}
     status.ActiveProcesses=append(status.ActiveProcesses[:i],status.ActiveProcesses[i+1:]...)
     return
    }
