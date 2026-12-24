@@ -210,6 +210,8 @@ type PerformanceMeasurement struct{
  AffinityMask uint64 `json:"affinityMask"`
  SystemAffinityMask uint64 `json:"systemAffinityMask"`
  AffinityAvailable bool `json:"affinityAvailable"`
+ IOAvailable bool `json:"ioAvailable"`
+ IOError string `json:"ioError"`
  PriorityClass uint32 `json:"priorityClass"`
  PriorityError string `json:"priorityError"`
  MeasuredAt string `json:"measuredAt"`
@@ -261,16 +263,19 @@ func(s *AppService)MeasureACEPerformance()([]PerformanceMeasurement,error){
   sample,err:=perfmeasure.Capture(event.ProcessID)
   if err!=nil{
    result.Error=err.Error()
-   // Access Denied 可能表示進程受保护；只有系统进程快照确认 PID/映像名已不存在时才清理。
+   // 只有系统进程快照确认 PID/映像名已不存在时才清理；访问被拒绝不代表进程退出。
    exists,checkErr:=perfmeasure.ProcessExists(event.ProcessID,event.ProcessName)
    if checkErr==nil&&!exists{s.removeConfirmedExitedProcess(event)}
   }else{
    before[event.ProcessID]=sample
-   priorityState,priorityErr:=elevation.ReadPriority(event.ProcessID)
-   if priorityErr!=nil{result.PriorityError=priorityErr.Error()
-   }else if priorityState.CreationTime100ns!=sample.CreationTime100ns{result.PriorityError="读取优先级时进程身份发生变化，已忽略该结果"
-   }else{result.PriorityClass=priorityState.PriorityClass}
+   result.IOAvailable=sample.IOAvailable
+   result.IOError=sample.IOError
   }
+  // 优先级由管理员 Helper 独立读取；即使普通权限性能采样失败，也保留独立的优先级结果。
+  priorityState,priorityErr:=elevation.ReadPriority(event.ProcessID)
+  if priorityErr!=nil{result.PriorityError=priorityErr.Error()
+  }else if err==nil&&priorityState.CreationTime100ns!=sample.CreationTime100ns{result.PriorityError="读取优先级时进程身份发生变化，已忽略该结果"
+  }else{result.PriorityClass=priorityState.PriorityClass}
   results=append(results,result)
  }
  if len(before)==0{return results,nil}
@@ -299,6 +304,8 @@ func(s *AppService)MeasureACEPerformance()([]PerformanceMeasurement,error){
   results[i].WriteBytesPerSecond=delta.WriteBytesPerSecond
   results[i].ReadOperationsPerSecond=delta.ReadOperationsPerSecond
   results[i].WriteOperationsPerSecond=delta.WriteOperationsPerSecond
+  results[i].IOAvailable=delta.IOAvailable
+  results[i].IOError=delta.IOError
   results[i].MeasuredAt=last.CapturedAt.UTC().Format(time.RFC3339Nano)
   results[i].ProcessIdentity=fmt.Sprintf("%d",last.CreationTime100ns)
   results[i].AffinityMask=last.AffinityMask
