@@ -5,12 +5,9 @@ includes:
 
 tasks:
   generate:syso:
-    summary: 生成应用图标和包含 Windows UAC 管理员权限清单的资源文件
-    dir: build
+    summary: 按需增量生成 Windows 图标和应用资源
     cmds:
-      - go run github.com/wailsapp/wails/v3/cmd/wails3@v3.2.0 generate icons -example
-      - go run github.com/wailsapp/wails/v3/cmd/wails3@v3.2.0 generate icons -input appicon.png -windowsfilename windows/icon.ico -macfilename ""
-      - go run github.com/wailsapp/wails/v3/cmd/wails3@v3.2.0 generate syso -arch amd64 -icon windows/icon.ico -manifest windows/wails.exe.manifest -out ../wails_windows_amd64.syso
+      - powershell.exe -NoProfile -ExecutionPolicy Bypass -File ./scripts/generate-windows-resources.ps1
 
   build:
     summary: Build ACE Manager for Windows
