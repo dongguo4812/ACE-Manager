@@ -70,11 +70,13 @@ func main() {
 // 这样开发日志固定写入仓库 logs 目录，不依赖用户配置目录。
 func resolveProjectDirectory() (string, error) {
 	candidates := make([]string, 0, 2)
+	var executableDir string
 	if workingDir, err := os.Getwd(); err == nil {
 		candidates = append(candidates, workingDir)
 	}
 	if executable, err := os.Executable(); err == nil {
-		candidates = append(candidates, filepath.Dir(executable))
+		executableDir = filepath.Dir(executable)
+		candidates = append(candidates, executableDir)
 	}
 
 	for _, candidate := range candidates {
@@ -90,6 +92,9 @@ func resolveProjectDirectory() (string, error) {
 			}
 			current = parent
 		}
+	}
+	if executableDir != "" {
+		return filepath.Abs(executableDir)
 	}
 	if len(candidates) > 0 {
 		return filepath.Abs(candidates[0])
