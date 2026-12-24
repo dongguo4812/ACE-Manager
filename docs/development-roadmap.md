@@ -83,7 +83,7 @@
 
 项目使用根目录的 `toolchain.json` 统一声明开发工具版本：
 
-- Go：`1.27.3`
+- Go：`1.27.5`
 - Node.js：`22.14.0`
 - npm：`10.9.2`
 - Wails CLI：`3.2.0`
@@ -105,7 +105,7 @@
 
 ### 隔离与锁定规则
 
-- Go、Node.js、npm、Task 和缓存放在仓库的 `.tools` 目录，不写入系统 PATH，不覆盖用户已安装的全局工具。
+- Go、Node.js、npm、Task 和缓存放在仓库的 `.tools` 目录，不写入系统 PATH，不覆盖用户已安装的全局工具。Go 与 Node.js 压缩包在解压前按清单中的 SHA-256 校验。
 - Wails CLI 通过 Go 模块版本 `v3.2.0` 调用，不依赖 PATH 中可能存在的旧版 `wails3.exe`。
 - Go 模块由 `go.mod` / `go.sum` 管理；前端直接依赖在 `frontend/package.json` 中固定精确版本，并由 `frontend/package-lock.json` 锁定传递依赖。
 - 首次 `task setup` 会生成尚未存在的 `go.sum` 和 `frontend/package-lock.json`。首次初始化后应将这两个锁文件提交到 Git；后续初始化会使用锁文件验证/安装依赖。
