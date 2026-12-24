@@ -9,3 +9,24 @@
 
 # 项目级开发工具链与依赖缓存
 /.tools/
+
+# Task 本地任务状态缓存
+/.task/
+
+# Windows 系统文件
+Thumbs.db
+Desktop.ini
+
+# macOS 系统文件
+.DS_Store
+
+# 编辑器与临时文件
+*.swp
+*~
+*.tmp
+*.temp
+
+# Windows 桌面构建产物（bin/ 已单独忽略）
+*.exe
+*.dll
+*.pdb
