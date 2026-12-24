@@ -6,8 +6,9 @@ Windows ACE (AntiCheatExpert) instance discovery, process lifecycle monitoring, 
 
 ## First milestone
 
-- Runtime WMI monitoring for RiotClientServices.exe and LeagueClient.exe.
-- Log process name, PID, parent PID, session ID, and executable path when available.
+- Runtime WMI monitoring for RiotClientServices.exe and LeagueClient.exe as candidate triggers.
+- Observe SGuard64.exe and SGuardSvc64.exe as reference events to compare startup order; they are not trigger actions.
+- Log UTC timestamp, process name, PID, parent PID, session ID, and executable path when available.
 - Scan common game/software directories for SGuard64.exe.
 - Record PE validity, SHA-256, and Windows file version / Authenticode metadata when available.
 
