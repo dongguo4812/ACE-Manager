@@ -15,9 +15,9 @@ tasks:
       - powershell.exe -NoProfile -ExecutionPolicy Bypass -File ./scripts/setup.ps1 -Mode Setup
 
   dev:
-    summary: 以当前用户权限启动 Wails 桌面开发环境
+    summary: 使用已安装的 Wails CLI 以当前用户权限启动桌面开发环境
     cmds:
-      - go run github.com/wailsapp/wails/v3/cmd/wails3@v3.2.0 dev -config ./build/config.yml -port 8770
+      - powershell.exe -NoProfile -Command "if (-not (Test-Path '.tools/bin/wails3.exe')) { Write-Error '未找到 Wails CLI。请先运行 task setup。'; exit 1 }; & '.tools/bin/wails3.exe' dev -config ./build/config.yml -port 8770; exit $LASTEXITCODE"
 
   build:
     summary: 初始化环境并构建 Windows 桌面应用
