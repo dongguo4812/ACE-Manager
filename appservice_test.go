@@ -102,3 +102,11 @@ func TestManualVerificationRejectsStaleFileHash(t *testing.T) {
  if err:=os.WriteFile(path,[]byte("replaced fixture"),0600);err!=nil{t.Fatalf("replace fixture: %v",err)}
  if err:=service.SetACEInstanceVerification(path,true);err==nil{t.Fatal("expected stale file hash to be rejected")}
 }
+
+func TestApplyProcessEventIgnoresStaleStopAfterPIDReuse(t *testing.T) {
+ status:=ProcessMonitorStatus{ActiveProcesses:[]processwatch.Event{{Type:"start",ProcessName:"SGuard64.exe",ProcessID:77,Timestamp:"2026-12-24T10:00:02Z"}}}
+ applyProcessEvent(&status,processwatch.Event{Type:"stop",ProcessName:"SGuard64.exe",ProcessID:77,Timestamp:"2026-12-24T10:00:01Z"})
+ if len(status.ActiveProcesses)!=1{t.Fatalf("stale stop removed newer process: %+v",status.ActiveProcesses)}
+ applyProcessEvent(&status,processwatch.Event{Type:"stop",ProcessName:"SGuard64.exe",ProcessID:77,Timestamp:"2026-12-24T10:00:03Z"})
+ if len(status.ActiveProcesses)!=0{t.Fatalf("newer stop did not remove process: %+v",status.ActiveProcesses)}
+}
