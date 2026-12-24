@@ -70,6 +70,29 @@ func TestApplyProcessEventTracksLifecycleAndPIDReuse(t *testing.T) {
  if len(status.ActiveProcesses)!=0 { t.Fatalf("matching stop left active processes: %+v",status.ActiveProcesses) }
 }
 
+func TestCleanupExitedPriorityRecordRemovesOnlyMatchingExpiredRecord(t *testing.T) {
+ service,cleanup:=newPersistenceTestService(t)
+ defer cleanup()
+ service.priorityRestore[42]=priorityRestoreRecord{PID:42,ProcessName:"SGuard64.exe",CreationTime100ns:100,OriginalPriority:32,AppliedPriority:64,AppliedAt:"2026-12-24T10:00:00Z"}
+ service.monitorStatus.ActiveProcesses=[]processwatch.Event{}
+ service.cleanupExitedPriorityRecord(processwatch.Event{Type:"stop",ProcessName:"SGuard64.exe",ProcessID:42,Timestamp:"2026-12-24T10:00:01Z"})
+ if _,ok:=service.priorityRestore[42];ok{t.Fatal("exited process restore record was not removed")}
+ data,err:=os.ReadFile(service.priorityRestorePath)
+ if err!=nil{t.Fatalf("read persisted restore records: %v",err)}
+ var records map[uint32]priorityRestoreRecord
+ if err=json.Unmarshal(data,&records);err!=nil{t.Fatalf("decode persisted restore records: %v",err)}
+ if _,ok:=records[42];ok{t.Fatal("exited process restore record remains persisted")}
+}
+
+func TestCleanupExitedPriorityRecordKeepsNewerPIDReuse(t *testing.T) {
+ service,cleanup:=newPersistenceTestService(t)
+ defer cleanup()
+ service.priorityRestore[42]=priorityRestoreRecord{PID:42,ProcessName:"SGuard64.exe",CreationTime100ns:100,OriginalPriority:32,AppliedPriority:64,AppliedAt:"2026-12-24T10:00:00Z"}
+ service.monitorStatus.ActiveProcesses=[]processwatch.Event{{Type:"start",ProcessName:"SGuard64.exe",ProcessID:42,Timestamp:"2026-12-24T10:00:02Z"}}
+ service.cleanupExitedPriorityRecord(processwatch.Event{Type:"stop",ProcessName:"SGuard64.exe",ProcessID:42,Timestamp:"2026-12-24T10:00:01Z"})
+ if _,ok:=service.priorityRestore[42];!ok{t.Fatal("stale stop event removed restore record for a newer process")}
+}
+
 func TestManualVerificationPersistsUntilFileChanges(t *testing.T) {
  service,cleanup:=newPersistenceTestService(t)
  defer cleanup()
