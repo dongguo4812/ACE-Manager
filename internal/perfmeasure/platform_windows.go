@@ -35,6 +35,12 @@ const (
  processQueryInformation = 0x0400
  processQueryLimitedInformation = 0x1000
  processSetInformation = 0x0200
+ processSynchronize = 0x00100000
+
+ // Match the access mask used by SGuardTuner for SGuard process tuning:
+ // PROCESS_QUERY_INFORMATION | PROCESS_SET_INFORMATION | SYNCHRONIZE.
+ // Reference: https://github.com/vcveg/SGuardTuner/blob/main/SGuardTuner.cs
+ processPriorityAccess = processQueryInformation | processSetInformation | processSynchronize
 )
 
 func capturePlatform(pid uint32)(Sample,error){
@@ -73,8 +79,8 @@ func readPriorityPlatform(pid uint32)(PriorityState,error){
 }
 
 func setPriorityPlatform(pid uint32,creationTime100ns uint64,priorityClass uint32)error{
- handle,_,callErr:=procOpenProcess.Call(processQueryLimitedInformation|processSetInformation,0,uintptr(pid))
- if handle==0{return fmt.Errorf("打开进程 %d 修改优先级失败（PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SET_INFORMATION）: %w",pid,callErr)}
+ handle,_,callErr:=procOpenProcess.Call(processPriorityAccess,0,uintptr(pid))
+ if handle==0{return fmt.Errorf("打开进程 %d 修改优先级失败（PROCESS_QUERY_INFORMATION | PROCESS_SET_INFORMATION | SYNCHRONIZE，与 SGuardTuner 一致）: %w",pid,callErr)}
  defer procCloseHandle.Call(handle)
  var creation,exit,kernel,user filetime
  ok,_,callErr:=procGetProcessTimes.Call(handle,uintptr(unsafe.Pointer(&creation)),uintptr(unsafe.Pointer(&exit)),uintptr(unsafe.Pointer(&kernel)),uintptr(unsafe.Pointer(&user)))
