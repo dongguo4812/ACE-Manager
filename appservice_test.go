@@ -7,6 +7,7 @@ import (
 
 	"github.com/dongguo4812/ACE-Manager/internal/ace"
 	"github.com/dongguo4812/ACE-Manager/internal/logging"
+	"github.com/dongguo4812/ACE-Manager/internal/processwatch"
 )
 
 func newPersistenceTestService(t *testing.T) (*AppService, func()) {
@@ -48,4 +49,21 @@ func TestCompareAndPersistInstancesPreservesCorruptSnapshot(t *testing.T) {
 	actual, err := os.ReadFile(service.instanceStorePath)
 	if err != nil { t.Fatalf("read preserved snapshot: %v", err) }
 	if string(actual) != string(original) { t.Fatalf("corrupt snapshot was overwritten: %q", actual) }
+}
+
+func TestApplyProcessEventTracksLifecycleAndPIDReuse(t *testing.T) {
+ status:=ProcessMonitorStatus{ActiveProcesses:[]processwatch.Event{}}
+ snapshot:=processwatch.Event{Type:"snapshot",ProcessName:"SGuard64.exe",ProcessID:42,ExecutablePath:`D:\Games\SGuard64.exe`}
+ applyProcessEvent(&status,snapshot)
+ if len(status.ActiveProcesses)!=1 { t.Fatalf("snapshot active count = %d, want 1",len(status.ActiveProcesses)) }
+ started:=snapshot
+ started.Type="start"
+ started.ExecutablePath=`E:\Games\SGuard64.exe`
+ applyProcessEvent(&status,started)
+ if len(status.ActiveProcesses)!=1 || status.ActiveProcesses[0].ExecutablePath!=started.ExecutablePath { t.Fatalf("start did not update existing PID: %+v",status.ActiveProcesses) }
+ // A stale stop event for a different process name must not remove a reused PID.
+ applyProcessEvent(&status,processwatch.Event{Type:"stop",ProcessName:"LeagueClient.exe",ProcessID:42})
+ if len(status.ActiveProcesses)!=1 { t.Fatal("stale stop event removed a different process that reused the PID") }
+ applyProcessEvent(&status,processwatch.Event{Type:"stop",ProcessName:"SGuard64.exe",ProcessID:42})
+ if len(status.ActiveProcesses)!=0 { t.Fatalf("matching stop left active processes: %+v",status.ActiveProcesses) }
 }
