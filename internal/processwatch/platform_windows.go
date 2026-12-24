@@ -21,8 +21,8 @@ $ErrorActionPreference = 'Stop'
 $startId = 'ACEManager.ProcessStart'
 $stopId = 'ACEManager.ProcessStop'
 $cache = @{}
-Register-WmiEvent -Class Win32_ProcessStartTrace -SourceIdentifier $startId | Out-Null
-Register-WmiEvent -Class Win32_ProcessStopTrace -SourceIdentifier $stopId | Out-Null
+Register-WmiEvent -Query 'SELECT * FROM Win32_ProcessStartTrace' -SourceIdentifier $startId | Out-Null
+Register-WmiEvent -Query 'SELECT * FROM Win32_ProcessStopTrace' -SourceIdentifier $stopId | Out-Null
 try {
   while ($true) {
     $evt = Wait-Event -Timeout 1
@@ -30,7 +30,7 @@ try {
     try {
       $data = $evt.SourceEventArgs.NewEvent
       $name = [string]$data.ProcessName
-      if ($name -match '^(RiotClientServices|RiotClientUx|LeagueClient|LeagueClientUx|SGuard64|SGuardSvc64).exe$') {
+      if ($name -match '^(RiotClientServices|RiotClientUx|LeagueClient|LeagueClientUx|SGuard64|SGuardSvc64)[.]exe$') {
         $pidValue = [uint32]$data.ProcessID
         $kind = if ($evt.SourceIdentifier -eq $startId) { 'start' } else { 'stop' }
         $path = ''
@@ -39,16 +39,19 @@ try {
             $proc = Get-CimInstance Win32_Process -Filter ('ProcessId = ' + $pidValue) -ErrorAction Stop
             if ($proc.ExecutablePath) { $path = [string]$proc.ExecutablePath }
           } catch {}
-          if ($path) { $cache[$pidValue] = $path }
+          if ($path) { $cache[$pidValue] = @{ Path = $path; ParentPID = [uint32]$data.ParentProcessID } }
         } elseif ($cache.ContainsKey($pidValue)) {
-          $path = [string]$cache[$pidValue]
+          $cached = $cache[$pidValue]
+          $path = [string]$cached.Path
+          $parentPid = [uint32]$cached.ParentPID
           $cache.Remove($pidValue)
         }
+        if ($kind -eq 'start') { $parentPid = [uint32]$data.ParentProcessID }
         $record = [pscustomobject]@{
           type = $kind
           processName = $name
           processId = $pidValue
-          parentProcessId = [uint32]$data.ParentProcessID
+          parentProcessId = $parentPid
           executablePath = $path
           timestamp = [DateTime]::UtcNow.ToString('o')
         }
@@ -69,7 +72,7 @@ try {
 func startPlatformMonitor(ctx context.Context, onEvent func(Event), onError func(error)) (func(), error) {
 	encoded, err := encodePowerShell(watcherScript)
 	if err != nil { return nil, fmt.Errorf("编码 WMI 监听脚本失败: %w", err) }
-	cmd := exec.CommandContext(ctx, "powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", encoded)
+	cmd := exec.CommandContext(ctx, "powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded)
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: noWindow}
 	stdout, err := cmd.StdoutPipe()
 	if err != nil { return nil, fmt.Errorf("创建进程监听输出管道失败: %w", err) }
