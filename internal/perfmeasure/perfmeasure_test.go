@@ -19,6 +19,7 @@ func TestCompareRejectsPIDReuseAndCounterRollback(t *testing.T){
  cases:=[]struct{name string;before,after Sample}{
   {"pid mismatch",Sample{PID:1,CapturedAt:start},Sample{PID:2,CapturedAt:start.Add(time.Second)}},
   {"counter rollback",Sample{PID:1,CapturedAt:start,CPUTime100ns:10},Sample{PID:1,CapturedAt:start.Add(time.Second),CPUTime100ns:9}},
+  {"pid reused",Sample{PID:1,CapturedAt:start,CreationTime100ns:10},Sample{PID:1,CapturedAt:start.Add(time.Second),CreationTime100ns:20}},
  }
  for _,tc:=range cases{t.Run(tc.name,func(t *testing.T){if _,err:=Compare(tc.before,tc.after);err==nil{t.Fatal("expected invalid samples to be rejected")}})}
 }
