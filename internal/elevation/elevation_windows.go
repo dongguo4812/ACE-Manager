@@ -395,6 +395,7 @@ func StartProcessMonitor(ctx context.Context, onEvent func(processwatch.Event), 
 	if !res.OK {
 		return nil, fmt.Errorf("启动管理员 WMI 监听失败: %s", res.Error)
 	}
+	pollCtx, cancelPoll := context.WithCancel(ctx)
 	done := make(chan struct{})
 	stopOnce := sync.Once{}
 	go func() {
@@ -403,12 +404,12 @@ func StartProcessMonitor(ctx context.Context, onEvent func(processwatch.Event), 
 		defer ticker.Stop()
 		for {
 			select {
-			case <-ctx.Done():
+			case <-pollCtx.Done():
 				return
 			case <-ticker.C:
 				res, err := pollHelper()
 				if err != nil {
-					if onError != nil {
+					if onError != nil && pollCtx.Err() == nil {
 						onError(fmt.Errorf("读取管理员 WMI 事件失败: %w", err))
 					}
 					return
@@ -423,8 +424,12 @@ func StartProcessMonitor(ctx context.Context, onEvent func(processwatch.Event), 
 	}()
 	return func() {
 		stopOnce.Do(func() {
-			_ = invokeWithoutRetry(request{Command: "monitor_stop"})
+			// Stop the polling goroutine first. Otherwise it can keep waiting for
+			// another IPC response while the helper is processing monitor_stop,
+			// and this closure waits forever because the parent context may be Background.
+			cancelPoll()
 			<-done
+			_ = invokeWithoutRetry(request{Command: "monitor_stop"})
 		})
 	}, nil
 }
