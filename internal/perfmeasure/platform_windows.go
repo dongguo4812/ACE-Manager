@@ -28,6 +28,7 @@ var (
  procGetProcessAffinityMask = kernel32.NewProc("GetProcessAffinityMask")
  procGetPriorityClass = kernel32.NewProc("GetPriorityClass")
  procSetPriorityClass = kernel32.NewProc("SetPriorityClass")
+ procQueryFullProcessImageName = kernel32.NewProc("QueryFullProcessImageNameW")
 )
 
 const processQueryInformation = 0x0400
@@ -59,7 +60,12 @@ func readPriorityPlatform(pid uint32)(PriorityState,error){
  var creation,exit,kernel,user filetime
  ok,_,callErr:=procGetProcessTimes.Call(handle,uintptr(unsafe.Pointer(&creation)),uintptr(unsafe.Pointer(&exit)),uintptr(unsafe.Pointer(&kernel)),uintptr(unsafe.Pointer(&user)))
  if ok==0{return PriorityState{},fmt.Errorf("读取进程 %d 创建时间失败: %w",pid,callErr)}
- return PriorityState{PID:pid,CreationTime100ns:filetimeValue(creation),PriorityClass:uint32(priority)},nil
+ var pathBuffer [32768]uint16
+ pathLength:=uint32(len(pathBuffer))
+ pathOK,_,_:=procQueryFullProcessImageName.Call(handle,0,uintptr(unsafe.Pointer(&pathBuffer[0])),uintptr(unsafe.Pointer(&pathLength)))
+ imagePath:=""
+ if pathOK!=0{imagePath=syscall.UTF16ToString(pathBuffer[:pathLength])}
+ return PriorityState{PID:pid,CreationTime100ns:filetimeValue(creation),ExecutablePath:imagePath,PriorityClass:uint32(priority)},nil
 }
 
 func setPriorityPlatform(pid uint32,creationTime100ns uint64,priorityClass uint32)error{
