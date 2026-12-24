@@ -177,6 +177,8 @@ type PerformanceMeasurement struct{
  WriteBytesPerSecond float64 `json:"writeBytesPerSecond"`
  ReadOperationsPerSecond float64 `json:"readOperationsPerSecond"`
  WriteOperationsPerSecond float64 `json:"writeOperationsPerSecond"`
+ AffinityMask uint64 `json:"affinityMask"`
+ SystemAffinityMask uint64 `json:"systemAffinityMask"`
  MeasuredAt string `json:"measuredAt"`
  Error string `json:"error"`
 }
@@ -229,6 +231,8 @@ func(s *AppService)MeasureACEPerformance()([]PerformanceMeasurement,error){
   results[i].ReadOperationsPerSecond=delta.ReadOperationsPerSecond
   results[i].WriteOperationsPerSecond=delta.WriteOperationsPerSecond
   results[i].MeasuredAt=last.CapturedAt.UTC().Format(time.RFC3339Nano)
+  results[i].AffinityMask=last.AffinityMask
+  results[i].SystemAffinityMask=last.SystemAffinityMask
   s.logger.Info("ACE 性能基线采样完成","process_name",results[i].ProcessName,"pid",results[i].ProcessID,"cpu_percent",delta.CPUPercent,"read_bytes_per_second",delta.ReadBytesPerSecond,"write_bytes_per_second",delta.WriteBytesPerSecond)
  }
  return results,nil
