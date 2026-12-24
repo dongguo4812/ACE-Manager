@@ -29,7 +29,7 @@ async function refreshMonitor(){
    performanceMeasurements.value=[];
   }else{
    const active=monitorStatus.value.activeProcesses||[];
-   const normalize=(value:string)=>value.replaceAll("\\\\","/").toLowerCase();
+   const normalize=(value:string)=>value.replaceAll("\\","/").toLowerCase();
    performanceMeasurements.value=performanceMeasurements.value.filter(item=>{
     const process=active.find(p=>p.processId===item.processId&&p.processName.toLowerCase()===item.processName.toLowerCase());
     if(!process)return false;
