@@ -41,10 +41,12 @@ tasks:
     deps:
       - task: go:mod:tidy
     sources:
-      - "../**/*.go"
-      - "../go.mod"
+      - "**/*.go"
+      - go.mod
+      - go.sum
+      - frontend/bindings/**/*
     generates:
-      - "../frontend/bindings/**/*"
+      - frontend/bindings/**/*
     cmds:
       - wails3 generate bindings -f '{{.BUILD_FLAGS}}' -clean=true -ts
 
