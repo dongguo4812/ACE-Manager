@@ -15,10 +15,8 @@ tasks:
     generates:
       - node_modules/.package-lock.json
     preconditions:
-      - sh: npm --version
-        msg: "Node.js and npm are required: https://nodejs.org/"
     cmds:
-      - npm install
+      - npm.cmd install
 
   build:frontend:
     summary: Build the frontend and generate Wails bindings
@@ -30,7 +28,7 @@ tasks:
           BUILD_FLAGS:
             ref: .BUILD_FLAGS
     cmds:
-      - npm run {{.BUILD_COMMAND}} -q
+      - npm.cmd run {{.BUILD_COMMAND}} -q
     vars:
       BUILD_COMMAND: '{{if eq .PRODUCTION "true"}}build{{else}}build:dev{{end}}'
     env:
@@ -57,4 +55,4 @@ tasks:
       - task: install:frontend:deps
       - task: generate:bindings
     cmds:
-      - npm run dev
+      - npm.cmd run dev
