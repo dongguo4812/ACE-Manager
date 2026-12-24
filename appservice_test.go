@@ -4,6 +4,7 @@ import (
 	"os"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"path/filepath"
 	"testing"
 
