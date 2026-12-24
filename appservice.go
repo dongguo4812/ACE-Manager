@@ -29,7 +29,7 @@ func(s *AppService)compareAndPersistInstances(instances *[]ace.Instance)error{
  for i:=range *instances{
   item:=&(*instances)[i]
   old,ok:=previous[strings.ToLower(filepath.Clean(item.Path))]
-  switch{case !ok:item.Change="new";case old.SHA256!=item.SHA256:item.Change="modified";item.PreviousSHA256=old.SHA256;default:item.Change="unchanged"}
+  switch{case !ok:item.Change="new";case old.SHA256!=item.SHA256:item.Change="modified";item.PreviousSHA256=old.SHA256;case old.SHA256==item.SHA256:item.Change="unchanged";item.ManuallyVerified=old.ManuallyVerified;item.VerifiedAt=old.VerifiedAt}
  }
  encoded,err:=json.MarshalIndent(*instances,"","  ")
  if err!=nil{return fmt.Errorf("编码实例快照失败: %w",err)}
@@ -114,4 +114,32 @@ func applyProcessEvent(status *ProcessMonitorStatus,event processwatch.Event){
    }
   }
  }
+}
+
+
+// SetACEInstanceVerification 记录用户对指定文件实例的人工核验状态；这不代表官方认证。
+func(s *AppService)SetACEInstanceVerification(path string,verified bool)error{
+ s.instanceMu.Lock()
+ defer s.instanceMu.Unlock()
+ data,err:=os.ReadFile(s.instanceStorePath)
+ if err!=nil{return fmt.Errorf("读取 ACE 实例快照失败: %w",err)}
+ var items []ace.Instance
+ if err=json.Unmarshal(data,&items);err!=nil{return fmt.Errorf("解析 ACE 实例快照失败: %w",err)}
+ found:=false
+ for i:=range items{
+  if strings.EqualFold(filepath.Clean(items[i].Path),filepath.Clean(path)){
+   items[i].ManuallyVerified=verified
+   if verified{items[i].VerifiedAt=time.Now().UTC().Format(time.RFC3339Nano)}else{items[i].VerifiedAt=""}
+   found=true
+   break
+  }
+ }
+ if !found{return fmt.Errorf("实例不在最近一次成功扫描快照中: %s",path)}
+ encoded,err:=json.MarshalIndent(items,"","  ")
+ if err!=nil{return fmt.Errorf("编码 ACE 实例快照失败: %w",err)}
+ tmp:=s.instanceStorePath+".tmp"
+ if err=os.WriteFile(tmp,encoded,0600);err!=nil{return fmt.Errorf("写入临时 ACE 实例快照失败: %w",err)}
+ if err=os.Rename(tmp,s.instanceStorePath);err!=nil{_ = os.Remove(tmp);return fmt.Errorf("替换 ACE 实例快照失败: %w",err)}
+ s.logger.Info("ACE 实例人工核验状态已更新","path",path,"manually_verified",verified)
+ return nil
 }
