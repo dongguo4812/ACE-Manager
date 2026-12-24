@@ -182,8 +182,9 @@ func inspect(path string) (Instance, error) {
 
 func readWindowsEvidence(path string) (signatureEvidence, error) {
 	// Pass the path as an argument, never interpolate it into PowerShell source.
-	const script = "$ErrorActionPreference='Stop'; $p=$args[0]; $f=Get-Item -LiteralPath $p; $s=Get-AuthenticodeSignature -LiteralPath $p; $m=''; if($s.StatusMessage){$m=$s.StatusMessage}; [pscustomobject]@{Version=$f.VersionInfo.FileVersion;Status=$s.Status.ToString();Signer=$(if($s.SignerCertificate){$s.SignerCertificate.Subject}else{''});Message=$m} | ConvertTo-Json -Compress"
-	cmd := exec.Command("powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script, path)
+	const script = "$ErrorActionPreference='Stop'; $p=$env:ACE_MANAGER_FILE_PATH; $f=Get-Item -LiteralPath $p; $s=Get-AuthenticodeSignature -LiteralPath $p; $m=''; if($s.StatusMessage){$m=$s.StatusMessage}; [pscustomobject]@{Version=$f.VersionInfo.FileVersion;Status=$s.Status.ToString();Signer=$(if($s.SignerCertificate){$s.SignerCertificate.Subject}else{''});Message=$m} | ConvertTo-Json -Compress"
+	cmd := exec.Command("powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script)
+	cmd.Env = append(os.Environ(), "ACE_MANAGER_FILE_PATH="+path)
 	configureHiddenWindow(cmd)
 	output, err := cmd.Output()
 	if err != nil {
