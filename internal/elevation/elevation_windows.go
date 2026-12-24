@@ -54,6 +54,13 @@ func Prepare() (bool, error) {
 		if admin == 0 {
 			return true, fmt.Errorf("UAC 子进程未获得管理员权限")
 		}
+		// ShellExecuteExW 的 runas 启动可能不会保留 Wails CLI 注入的开发服务器环境变量。
+		// 从父进程显式传递 URL，确保提升权限后的进程仍通过 Vite 提供前端页面。
+		if devServerURL := elevatedDevServerURL(); devServerURL != "" {
+			if err := os.Setenv("FRONTEND_DEVSERVER_URL", devServerURL); err != nil {
+				return true, fmt.Errorf("恢复前端开发服务器地址失败：%w", err)
+			}
+		}
 		go exitWhenParentStops(parentPID)
 		return false, nil
 	}
@@ -76,7 +83,17 @@ func Prepare() (bool, error) {
 	if err != nil {
 		return true, err
 	}
-	parameters, err := syscall.UTF16PtrFromString(fmt.Sprintf("--ace-elevated-parent=%d", os.Getpid()))
+	parameterText := fmt.Sprintf("--ace-elevated-parent=%d", os.Getpid())
+	devServerURL := os.Getenv("FRONTEND_DEVSERVER_URL")
+	if devServerURL == "" {
+		if port := os.Getenv("WAILS_VITE_PORT"); port != "" {
+			devServerURL = "http://localhost:" + port
+		}
+	}
+	if devServerURL != "" {
+		parameterText += " --ace-frontend-devserver-url=" + devServerURL
+	}
+	parameters, err := syscall.UTF16PtrFromString(parameterText)
 	if err != nil {
 		return true, err
 	}
@@ -117,6 +134,16 @@ func elevatedParentPID() uint32 {
 		}
 	}
 	return 0
+}
+
+func elevatedDevServerURL() string {
+	const prefix = "--ace-frontend-devserver-url="
+	for _, arg := range os.Args[1:] {
+		if strings.HasPrefix(arg, prefix) {
+			return strings.TrimPrefix(arg, prefix)
+		}
+	}
+	return ""
 }
 
 func exitWhenParentStops(parentPID uint32) {
