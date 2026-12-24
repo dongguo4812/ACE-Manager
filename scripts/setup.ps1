@@ -93,7 +93,7 @@ try {
     if ($GoVersion -ne "go version go$($Manifest.tools.go) windows/amd64") {
         throw "Go 版本不匹配：$GoVersion；要求 go$($Manifest.tools.go)。"
     }
-    $NodeVersion = (& (Join-Path $NodeRoot "node.exe") --version).Trim().TrimStart("v")
+    $NodeVersion = (& (Join-Path $NodeRoot "node.exe") --version).Trim().TrimStart([char]"v")
     if ($NodeVersion -ne $Manifest.tools.node) { throw "Node.js 版本不匹配：$NodeVersion；要求 $($Manifest.tools.node)。" }
     $NpmVersion = (& (Join-Path $NodeRoot "npm.cmd") --version).Trim()
     if ($NpmVersion -ne $Manifest.tools.npm) { throw "npm 版本不匹配：$NpmVersion；要求 $($Manifest.tools.npm)。" }
@@ -134,7 +134,8 @@ try {
     switch ($Mode) {
         "Dev" {
             Write-Step "启动 Wails 开发环境..."
-            Invoke-Checked (Join-Path $GoRoot "bin\\go.exe") @("run", "github.com/wailsapp/wails/v3/cmd/wails3@v$($Manifest.tools.wails)", "dev", "-config", "./build/config.yml", "-port", "9245")
+            $Port = if ($env:WAILS_VITE_PORT) { $env:WAILS_VITE_PORT } else { "9245" }
+            Invoke-Checked (Join-Path $GoRoot "bin\\go.exe") @("run", "github.com/wailsapp/wails/v3/cmd/wails3@v$($Manifest.tools.wails)", "dev", "-config", "./build/config.yml", "-port", $Port)
         }
         "Build" {
             Write-Step "构建 Windows 桌面应用..."
