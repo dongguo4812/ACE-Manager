@@ -86,7 +86,7 @@ func(s *AppService)StopProcessMonitor()error{
  if monitor==nil{s.monitorStatus.State="stopped";s.monitorStatus.ActiveProcesses=[]processwatch.Event{};s.monitorMu.Unlock();return nil}
  s.monitorStatus.State="stopping";s.monitorMu.Unlock()
  monitor()
- s.monitorMu.Lock();if s.processMonitor==monitor{s.processMonitor=nil};s.monitorStatus.State="stopped";s.monitorStatus.ActiveProcesses=[]processwatch.Event{};s.monitorMu.Unlock()
+ s.monitorMu.Lock();s.processMonitor=nil;s.monitorStatus.State="stopped";s.monitorStatus.ActiveProcesses=[]processwatch.Event{};s.monitorMu.Unlock()
  s.logger.Info("进程生命周期监控已停止")
  return nil
 }
