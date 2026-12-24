@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/dongguo4812/ACE-Manager/internal/elevation"
 	"github.com/dongguo4812/ACE-Manager/internal/logging"
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
@@ -17,6 +18,12 @@ var assets embed.FS
 const appVersion = "0.1.0-dev"
 
 func main() {
+	if elevation.IsHelperMode() {
+		if err := elevation.RunHelperMode(); err != nil {
+			log.Printf("管理员辅助进程退出: %v", err)
+		}
+		return
+	}
 	dataDir, err := os.UserConfigDir()
 	if err != nil {
 		log.Fatalf("resolve user config directory: %v", err)
