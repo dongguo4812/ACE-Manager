@@ -25,6 +25,8 @@ var (
  procCloseHandle = kernel32.NewProc("CloseHandle")
  procGetProcessTimes = kernel32.NewProc("GetProcessTimes")
  procGetProcessIoCounters = kernel32.NewProc("GetProcessIoCounters")
+ procGetPriorityClass = kernel32.NewProc("GetPriorityClass")
+ procSetPriorityClass = kernel32.NewProc("SetPriorityClass")
 )
 
 const processQueryInformation = 0x0400
@@ -44,3 +46,28 @@ func capturePlatform(pid uint32)(Sample,error){
 }
 
 func filetimeValue(value filetime)uint64{return uint64(value.High)<<32|uint64(value.Low)}
+
+func readPriorityPlatform(pid uint32)(PriorityState,error){
+ handle,_,callErr:=procOpenProcess.Call(0x0400,0,uintptr(pid))
+ if handle==0{return PriorityState{},fmt.Errorf("打开进程 %d 读取优先级失败: %w",pid,callErr)}
+ defer procCloseHandle.Call(handle)
+ priority,_,callErr:=procGetPriorityClass.Call(handle)
+ if priority==0{return PriorityState{},fmt.Errorf("读取进程 %d 优先级失败: %w",pid,callErr)}
+ var creation,exit,kernel,user filetime
+ ok,_,callErr:=procGetProcessTimes.Call(handle,uintptr(unsafe.Pointer(&creation)),uintptr(unsafe.Pointer(&exit)),uintptr(unsafe.Pointer(&kernel)),uintptr(unsafe.Pointer(&user)))
+ if ok==0{return PriorityState{},fmt.Errorf("读取进程 %d 创建时间失败: %w",pid,callErr)}
+ return PriorityState{PID:pid,CreationTime100ns:filetimeValue(creation),PriorityClass:uint32(priority)},nil
+}
+
+func setPriorityPlatform(pid uint32,creationTime100ns uint64,priorityClass uint32)error{
+ handle,_,callErr:=procOpenProcess.Call(0x0600,0,uintptr(pid))
+ if handle==0{return fmt.Errorf("打开进程 %d 修改优先级失败（不请求管理员权限）: %w",pid,callErr)}
+ defer procCloseHandle.Call(handle)
+ var creation,exit,kernel,user filetime
+ ok,_,callErr:=procGetProcessTimes.Call(handle,uintptr(unsafe.Pointer(&creation)),uintptr(unsafe.Pointer(&exit)),uintptr(unsafe.Pointer(&kernel)),uintptr(unsafe.Pointer(&user)))
+ if ok==0{return fmt.Errorf("读取进程 %d 创建时间失败: %w",pid,callErr)}
+ if filetimeValue(creation)!=creationTime100ns{return fmt.Errorf("PID %d 已被其他进程复用，拒绝修改优先级",pid)}
+ ok,_,callErr=procSetPriorityClass.Call(handle,uintptr(priorityClass))
+ if ok==0{return fmt.Errorf("设置进程 %d 优先级失败: %w",pid,callErr)}
+ return nil
+}
