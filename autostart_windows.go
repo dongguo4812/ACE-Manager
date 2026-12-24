@@ -3,6 +3,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"strconv"
@@ -16,7 +17,7 @@ const autoStartRegistryValue = "ACE Manager"
 func setLaunchAtLogin(enabled bool) error {
 	key, err := registry.OpenKey(registry.CURRENT_USER, autoStartRegistryPath, registry.SET_VALUE)
 	if err != nil {
-		if !enabled {
+		if !enabled && errors.Is(err, registry.ErrNotExist) {
 			return nil
 		}
 		key, err = registry.CreateKey(registry.CURRENT_USER, autoStartRegistryPath, registry.SET_VALUE)
