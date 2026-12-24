@@ -14,6 +14,8 @@ type Sample struct {
  WriteBytes uint64 `json:"writeBytes"`
  ReadOperations uint64 `json:"readOperations"`
  WriteOperations uint64 `json:"writeOperations"`
+ AffinityMask uint64 `json:"affinityMask"`
+ SystemAffinityMask uint64 `json:"systemAffinityMask"`
 }
 
 type Delta struct {
