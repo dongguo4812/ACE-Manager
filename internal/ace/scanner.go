@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -182,7 +183,7 @@ func inspect(path string) (Instance, error) {
 
 func readWindowsEvidence(path string) (signatureEvidence, error) {
 	// Pass the path as an argument, never interpolate it into PowerShell source.
-	const script = "$ErrorActionPreference='Stop'; $p=$env:ACE_MANAGER_FILE_PATH; $f=Get-Item -LiteralPath $p; $s=Get-AuthenticodeSignature -LiteralPath $p; $m=''; if($s.StatusMessage){$m=$s.StatusMessage}; [pscustomobject]@{Version=$f.VersionInfo.FileVersion;Status=$s.Status.ToString();Signer=$(if($s.SignerCertificate){$s.SignerCertificate.Subject}else{''});Message=$m} | ConvertTo-Json -Compress"
+	const script = "$ErrorActionPreference='Stop'; $p=$env:ACE_MANAGER_FILE_PATH; $f=Get-Item -LiteralPath $p; $s=Get-AuthenticodeSignature -LiteralPath $p; $m=''; if($s.StatusMessage){$m=$s.StatusMessage}; $json=[pscustomobject]@{Version=$f.VersionInfo.FileVersion;Status=$s.Status.ToString();Signer=$(if($s.SignerCertificate){$s.SignerCertificate.Subject}else{''});Message=$m} | ConvertTo-Json -Compress; [Console]::Write([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($json)))"
 	cmd := exec.Command("powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script)
 	cmd.Env = append(os.Environ(), "ACE_MANAGER_FILE_PATH="+path)
 	configureHiddenWindow(cmd)
@@ -192,8 +193,10 @@ func readWindowsEvidence(path string) (signatureEvidence, error) {
 		if errors.As(err, &exitErr) { return signatureEvidence{}, fmt.Errorf("PowerShell 退出码 %d: %s", exitErr.ExitCode(), strings.TrimSpace(string(exitErr.Stderr))) }
 		return signatureEvidence{}, err
 	}
+	decoded, err := base64.StdEncoding.DecodeString(strings.TrimSpace(string(output)))
+	if err != nil { return signatureEvidence{}, fmt.Errorf("解码 Windows 证据失败: %w", err) }
 	var evidence signatureEvidence
-	if err := json.Unmarshal(output, &evidence); err != nil { return signatureEvidence{}, fmt.Errorf("解析 Windows 证据失败: %w", err) }
+	if err := json.Unmarshal(decoded, &evidence); err != nil { return signatureEvidence{}, fmt.Errorf("解析 Windows 证据失败: %w", err) }
 	return evidence, nil
 }
 
