@@ -17,6 +17,7 @@ type Event struct {
 	ParentExecutablePath string `json:"parentExecutablePath"`
 	ExecutablePath string `json:"executablePath"`
 	Timestamp string `json:"timestamp"`
+	Detail string `json:"detail,omitempty"`
 }
 
 type Monitor struct {
@@ -52,7 +53,7 @@ func ParseEvent(line string) (Event, error) {
 		return Event{}, fmt.Errorf("解析进程事件失败: %w", err)
 	}
 	switch event.Type {
-	case "start", "stop", "ready", "snapshot":
+	case "start", "stop", "ready", "snapshot", "diagnostic":
 	default:
 		return Event{}, fmt.Errorf("未知进程事件类型: %s", event.Type)
 	}
