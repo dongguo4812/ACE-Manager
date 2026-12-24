@@ -41,7 +41,7 @@ tasks:
       - go run github.com/wailsapp/wails/v3/cmd/wails3@v3.2.0 generate bindings -f '{{.BUILD_FLAGS}}' -clean=true -ts
 
   dev:frontend:
-    summary: Run the Vite development server after the single dev-mode dependency preparation step
+    summary: Generate Wails bindings and run the Vite development server
     dir: frontend
     deps:
       - task: generate:bindings
