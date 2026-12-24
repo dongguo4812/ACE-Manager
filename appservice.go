@@ -60,6 +60,7 @@ func(s *AppService)StartProcessMonitor()error{
   if len(s.monitorStatus.Events)>1000{s.monitorStatus.Events=append([]processwatch.Event(nil),s.monitorStatus.Events[len(s.monitorStatus.Events)-1000:]...)}
   applyProcessEvent(&s.monitorStatus,event)
   s.monitorMu.Unlock()
+  if event.Type=="stop" { s.cleanupExitedPriorityRecord(event) }
   s.logger.Info("捕获进程生命周期事件","event_type",event.Type,"process_name",event.ProcessName,"pid",event.ProcessID,"parent_pid",event.ParentProcessID,"path",event.ExecutablePath,"timestamp",event.Timestamp)
  },func(watchErr error){
   s.monitorMu.Lock();s.monitorStatus.Error=watchErr.Error();s.monitorStatus.State="error";s.monitorMu.Unlock()
@@ -123,6 +124,33 @@ func applyProcessEvent(status *ProcessMonitorStatus,event processwatch.Event){
  }
 }
 
+
+// cleanupExitedPriorityRecord 清理已退出进程的持久化优先级恢复记录，不触发 UAC。
+func(s *AppService)cleanupExitedPriorityRecord(event processwatch.Event){
+ stoppedAt,err:=time.Parse(time.RFC3339Nano,event.Timestamp)
+ if err!=nil{return}
+ s.monitorMu.RLock()
+ for _,active:=range s.monitorStatus.ActiveProcesses{
+  if active.ProcessID==event.ProcessID&&strings.EqualFold(active.ProcessName,event.ProcessName){
+   activeAt,parseErr:=time.Parse(time.RFC3339Nano,active.Timestamp)
+   if parseErr==nil&&activeAt.After(stoppedAt){s.monitorMu.RUnlock();return}
+  }
+ }
+ s.monitorMu.RUnlock()
+ s.priorityMu.Lock()
+ defer s.priorityMu.Unlock()
+ record,ok:=s.priorityRestore[event.ProcessID]
+ if !ok||!strings.EqualFold(record.ProcessName,event.ProcessName){return}
+ appliedAt,err:=time.Parse(time.RFC3339Nano,record.AppliedAt)
+ if err!=nil||stoppedAt.Before(appliedAt){return}
+ delete(s.priorityRestore,event.ProcessID)
+ if err=s.persistPriorityRecordsLocked();err!=nil{
+  s.priorityRestore[event.ProcessID]=record
+  s.logger.Error("清理已退出进程的优先级恢复记录失败","pid",event.ProcessID,"error",err)
+  return
+ }
+ s.logger.Info("已清理退出进程的优先级恢复记录","pid",event.ProcessID,"process_name",event.ProcessName)
+}
 
 // SetACEInstanceVerification 记录用户对指定文件实例的人工核验状态；这不代表官方认证。
 func(s *AppService)SetACEInstanceVerification(path string,verified bool)error{
