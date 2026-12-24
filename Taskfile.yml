@@ -13,7 +13,7 @@ tasks:
   dev:
     summary: Start the ACE Manager desktop application with hot reload
     cmds:
-      - wails3 dev -config ./build/config.yml -port {{.VITE_PORT}}
+      - go run github.com/wailsapp/wails/v3/cmd/wails3@v3.2.0 dev -config ./build/config.yml -port {{.VITE_PORT}}
 
   build:
     summary: Build the Windows desktop application
