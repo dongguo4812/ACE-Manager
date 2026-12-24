@@ -304,16 +304,21 @@ func invoke(req request) (response, error) {
 		return response{}, err
 	}
 	res, err := c.call(req)
-	if err != nil {
-		shared.mu.Lock()
-		if shared.c == c {
-			shared.c = nil
-			_ = c.conn.Close()
-		}
-		shared.mu.Unlock()
-		return response{}, fmt.Errorf("管理员辅助进程连接中断；下一次需要管理员功能时将重新请求授权: %w", err)
+	if err == nil {
+		return res, nil
 	}
-	return res, nil
+	shared.mu.Lock()
+	if shared.c == c {
+		shared.c = nil
+		_ = c.conn.Close()
+	}
+	shared.mu.Unlock()
+	// Helper 意外退出时，在用户下一次实际请求管理员功能时重新请求 UAC。
+	c, retryErr := ensureHelper()
+	if retryErr != nil {
+		return response{}, fmt.Errorf("管理员辅助进程连接中断，重新授权失败: %w", retryErr)
+	}
+	return c.call(req)
 }
 
 func (c *connection) call(req request) (response, error) {
@@ -412,6 +417,24 @@ func ReadPriority(pid uint32) (perfmeasure.PriorityState, error) {
 		return perfmeasure.PriorityState{}, fmt.Errorf("管理员辅助进程未返回优先级状态")
 	}
 	return *res.Priority, nil
+}
+
+// RestorePriorityClass 仅复用当前已连接的 Helper，不在应用关闭或恢复路径额外弹出 UAC。
+func RestorePriorityClass(pid uint32, creationTime100ns uint64, priorityClass uint32) error {
+	shared.mu.Lock()
+	c := shared.c
+	shared.mu.Unlock()
+	if c == nil {
+		return fmt.Errorf("管理员辅助进程未连接；请先启动进程监控以建立授权会话")
+	}
+	res, err := c.call(request{Command: "priority_set", PID: pid, CreationTime: creationTime100ns, PriorityClass: priorityClass})
+	if err != nil {
+		return err
+	}
+	if !res.OK {
+		return errors.New(res.Error)
+	}
+	return nil
 }
 
 // SetPriorityClass 将优先级修改请求发送给当前会话复用的管理员辅助进程。
