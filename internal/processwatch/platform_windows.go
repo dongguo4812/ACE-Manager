@@ -21,7 +21,7 @@ const noWindow = 0x08000000
 
 const watcherScript = `
 $ErrorActionPreference = 'Stop'
-[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
+[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 $startId = 'ACEManager.ProcessStart'
 $stopId = 'ACEManager.ProcessStop'
 $cache = @{}
@@ -30,6 +30,35 @@ Register-WmiEvent -Query 'SELECT * FROM Win32_ProcessStartTrace' -SourceIdentifi
 Register-WmiEvent -Query 'SELECT * FROM Win32_ProcessStopTrace' -SourceIdentifier $stopId | Out-Null
 [pscustomobject]@{ type = 'ready'; processName = 'ACE-WMI'; processId = [uint32]$PID; parentProcessId = [uint32]0; executablePath = ''; timestamp = [DateTime]::UtcNow.ToString('o') } | ConvertTo-Json -Compress | ForEach-Object { [Console]::Out.WriteLine($_) }
 [Console]::Out.Flush()
+# Capture a point-in-time baseline after subscriptions are registered. These records are snapshots, not process-start events.
+$targetNames = @('RiotClientServices.exe','RiotClientUx.exe','LeagueClient.exe','LeagueClientUx.exe','League of Legends.exe','SGuard64.exe','SGuardSvc64.exe')
+try {
+  $current = Get-CimInstance Win32_Process -ErrorAction Stop | Where-Object { $targetNames -contains $_.Name }
+  foreach ($proc in $current) {
+    $parentName = ''
+    $parentPath = ''
+    try {
+      $parentProc = Get-CimInstance Win32_Process -Filter ('ProcessId = ' + [uint32]$proc.ParentProcessId) -ErrorAction Stop
+      if ($parentProc.Name) { $parentName = [string]$parentProc.Name }
+      if ($parentProc.ExecutablePath) { $parentPath = [string]$parentProc.ExecutablePath }
+    } catch {}
+    $record = [pscustomobject]@{
+      type = 'snapshot'
+      processName = [string]$proc.Name
+      processId = [uint32]$proc.ProcessId
+      parentProcessId = [uint32]$proc.ParentProcessId
+      parentProcessName = $parentName
+      parentExecutablePath = $parentPath
+      executablePath = [string]$proc.ExecutablePath
+      timestamp = [DateTime]::UtcNow.ToString('o')
+    }
+    [Console]::Out.WriteLine(($record | ConvertTo-Json -Compress))
+  }
+  [Console]::Out.Flush()
+} catch {
+  [Console]::Error.WriteLine(('初始进程快照读取失败: ' + $_.Exception.Message))
+  [Console]::Error.Flush()
+}
 try {
   while ($true) {
     if (Test-Path -LiteralPath $stopFile) { break }
@@ -106,14 +135,16 @@ func startPlatformMonitor(ctx context.Context, onEvent func(Event), onError func
 	if err := cmd.Start(); err != nil { return nil, fmt.Errorf("启动隐藏的 WMI 监听进程失败: %w", err) }
 
 	done := make(chan struct{})
+	stderrDone := make(chan struct{})
+	go func() {
+		defer close(stderrDone)
+		data, _ := io.ReadAll(stderr)
+		if len(data) > 0 && ctx.Err() == nil && onError != nil {
+			onError(fmt.Errorf("WMI 监听器输出错误: %s", strings.TrimSpace(string(data))))
+		}
+	}()
 	go func() {
 		defer close(done)
-		go func() {
-			data, _ := io.ReadAll(stderr)
-			if len(data) > 0 && ctx.Err() == nil && onError != nil {
-				onError(fmt.Errorf("WMI 监听器输出错误: %s", strings.TrimSpace(string(data))))
-			}
-		}()
 		scanner := bufio.NewScanner(stdout)
 		scanner.Buffer(make([]byte, 4096), 1024*1024)
 		for scanner.Scan() {
@@ -125,6 +156,7 @@ func startPlatformMonitor(ctx context.Context, onEvent func(Event), onError func
 			if onEvent != nil { onEvent(event) }
 		}
 		waitErr := cmd.Wait()
+		<-stderrDone
 		if ctx.Err() == nil && onError != nil {
 			if scanErr := scanner.Err(); scanErr != nil { onError(fmt.Errorf("读取 WMI 事件失败: %w", scanErr)) } else if waitErr != nil { onError(fmt.Errorf("WMI 监听器退出: %w", waitErr)) } else { onError(fmt.Errorf("WMI 监听器意外结束")) }
 		}
