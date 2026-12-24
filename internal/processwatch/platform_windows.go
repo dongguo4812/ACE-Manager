@@ -38,28 +38,39 @@ try {
     try {
       $data = $evt.SourceEventArgs.NewEvent
       $name = [string]$data.ProcessName
-      if ($name -match '^(RiotClientServices|RiotClientUx|LeagueClient|LeagueClientUx|SGuard64|SGuardSvc64)[.]exe$') {
+      if ($name -match '^(RiotClientServices|RiotClientUx|LeagueClient|LeagueClientUx|SGuard64|SGuardSvc64|League of Legends)[.]exe$') {
         $pidValue = [uint32]$data.ProcessID
         $kind = if ($evt.SourceIdentifier -eq $startId) { 'start' } else { 'stop' }
         $path = ''
+        $parentPid = [uint32]$data.ParentProcessID
+        $parentName = ''
+        $parentPath = ''
         if ($kind -eq 'start') {
           try {
             $proc = Get-CimInstance Win32_Process -Filter ('ProcessId = ' + $pidValue) -ErrorAction Stop
             if ($proc.ExecutablePath) { $path = [string]$proc.ExecutablePath }
           } catch {}
-          $cache[$pidValue] = @{ Path = $path; ParentPID = [uint32]$data.ParentProcessID; ProcessName = $name }
+          try {
+            $parentProc = Get-CimInstance Win32_Process -Filter ('ProcessId = ' + $parentPid) -ErrorAction Stop
+            if ($parentProc.Name) { $parentName = [string]$parentProc.Name }
+            if ($parentProc.ExecutablePath) { $parentPath = [string]$parentProc.ExecutablePath }
+          } catch {}
+          $cache[$pidValue] = @{ Path = $path; ParentPID = $parentPid; ParentName = $parentName; ParentPath = $parentPath; ProcessName = $name }
         } elseif ($cache.ContainsKey($pidValue) -and $cache[$pidValue].ProcessName -eq $name) {
           $cached = $cache[$pidValue]
           $path = [string]$cached.Path
           $parentPid = [uint32]$cached.ParentPID
+          $parentName = [string]$cached.ParentName
+          $parentPath = [string]$cached.ParentPath
           $cache.Remove($pidValue)
         }
-        if ($kind -eq 'start') { $parentPid = [uint32]$data.ParentProcessID }
         $record = [pscustomobject]@{
           type = $kind
           processName = $name
           processId = $pidValue
           parentProcessId = $parentPid
+          parentProcessName = $parentName
+          parentExecutablePath = $parentPath
           executablePath = $path
           timestamp = [DateTime]::UtcNow.ToString('o')
         }
