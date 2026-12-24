@@ -110,3 +110,19 @@ func TestApplyProcessEventIgnoresStaleStopAfterPIDReuse(t *testing.T) {
  applyProcessEvent(&status,processwatch.Event{Type:"stop",ProcessName:"SGuard64.exe",ProcessID:77,Timestamp:"2026-12-24T10:00:03Z"})
  if len(status.ActiveProcesses)!=0{t.Fatalf("newer stop did not remove process: %+v",status.ActiveProcesses)}
 }
+
+func TestPriorityAdjustmentRequiresCurrentManuallyVerifiedInstance(t *testing.T) {
+ service,cleanup:=newPersistenceTestService(t)
+ defer cleanup()
+ path:=filepath.Join(t.TempDir(),"SGuard64.exe")
+ content:=[]byte("verified ACE fixture")
+ if err:=os.WriteFile(path,content,0600);err!=nil{t.Fatalf("write fixture: %v",err)}
+ digest:=sha256.Sum256(content)
+ items:=[]ace.Instance{{Path:path,SHA256:hex.EncodeToString(digest[:])}}
+ if err:=service.compareAndPersistInstances(&items);err!=nil{t.Fatalf("persist scan: %v",err)}
+ if err:=service.requireManuallyVerifiedACEInstance(path);err==nil{t.Fatal("unverified instance must not be eligible for priority changes")}
+ if err:=service.SetACEInstanceVerification(path,true);err!=nil{t.Fatalf("mark verified: %v",err)}
+ if err:=service.requireManuallyVerifiedACEInstance(path);err!=nil{t.Fatalf("verified unchanged instance should be eligible: %v",err)}
+ if err:=os.WriteFile(path,[]byte("changed ACE fixture"),0600);err!=nil{t.Fatalf("change fixture: %v",err)}
+ if err:=service.requireManuallyVerifiedACEInstance(path);err==nil{t.Fatal("changed file must not be eligible for priority changes")}
+}
