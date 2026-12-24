@@ -14,7 +14,6 @@ tasks:
       - package.json
     generates:
       - node_modules/.package-lock.json
-    preconditions:
     cmds:
       - npm.cmd install
 
