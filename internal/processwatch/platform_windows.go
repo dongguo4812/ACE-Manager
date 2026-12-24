@@ -42,6 +42,7 @@ try {
       if ($parentProc.Name) { $parentName = [string]$parentProc.Name }
       if ($parentProc.ExecutablePath) { $parentPath = [string]$parentProc.ExecutablePath }
     } catch {}
+    $cache[[uint32]$proc.ProcessId] = @{ Path = [string]$proc.ExecutablePath; ParentPID = [uint32]$proc.ParentProcessId; ParentName = $parentName; ParentPath = $parentPath; ProcessName = [string]$proc.Name }
     $record = [pscustomobject]@{
       type = 'snapshot'
       processName = [string]$proc.Name
@@ -59,55 +60,131 @@ try {
   [pscustomobject]@{ type = 'diagnostic'; processName = 'ACE-WMI'; processId = [uint32]$PID; parentProcessId = [uint32]0; executablePath = ''; detail = ('初始进程快照读取失败: ' + $_.Exception.Message); timestamp = [DateTime]::UtcNow.ToString('o') } | ConvertTo-Json -Compress | ForEach-Object { [Console]::Out.WriteLine($_) }
   [Console]::Out.Flush()
 }
+$nextReconcile = [DateTime]::UtcNow.AddSeconds(5)
+$reconcileErrorReported = $false
 try {
   while ($true) {
     if (Test-Path -LiteralPath $stopFile) { break }
     $evt = Wait-Event -Timeout 1
-    if ($null -eq $evt) { continue }
-    try {
-      $data = $evt.SourceEventArgs.NewEvent
-      $name = [string]$data.ProcessName
-      if ($name -match '^(RiotClientServices|RiotClientUx|LeagueClient|LeagueClientUx|SGuard64|SGuardSvc64|League of Legends)[.]exe$') {
-        $pidValue = [uint32]$data.ProcessID
-        $kind = if ($evt.SourceIdentifier -eq $startId) { 'start' } else { 'stop' }
-        $path = ''
-        $parentPid = [uint32]$data.ParentProcessID
-        $parentName = ''
-        $parentPath = ''
-        if ($kind -eq 'start') {
-          try {
-            $proc = Get-CimInstance Win32_Process -Filter ('ProcessId = ' + $pidValue) -ErrorAction Stop
-            if ($proc.ExecutablePath) { $path = [string]$proc.ExecutablePath }
-          } catch {}
-          try {
-            $parentProc = Get-CimInstance Win32_Process -Filter ('ProcessId = ' + $parentPid) -ErrorAction Stop
-            if ($parentProc.Name) { $parentName = [string]$parentProc.Name }
-            if ($parentProc.ExecutablePath) { $parentPath = [string]$parentProc.ExecutablePath }
-          } catch {}
-          $cache[$pidValue] = @{ Path = $path; ParentPID = $parentPid; ParentName = $parentName; ParentPath = $parentPath; ProcessName = $name }
-        } elseif ($cache.ContainsKey($pidValue) -and $cache[$pidValue].ProcessName -eq $name) {
-          $cached = $cache[$pidValue]
-          $path = [string]$cached.Path
-          $parentPid = [uint32]$cached.ParentPID
-          $parentName = [string]$cached.ParentName
-          $parentPath = [string]$cached.ParentPath
-          $cache.Remove($pidValue)
+    if ($null -ne $evt) {
+      try {
+        $data = $evt.SourceEventArgs.NewEvent
+        $name = [string]$data.ProcessName
+        if ($name -match '^(RiotClientServices|RiotClientUx|LeagueClient|LeagueClientUx|SGuard64|SGuardSvc64|League of Legends)[.]exe$') {
+          $pidValue = [uint32]$data.ProcessID
+          $kind = if ($evt.SourceIdentifier -eq $startId) { 'start' } else { 'stop' }
+          $path = ''
+          $parentPid = [uint32]$data.ParentProcessID
+          $parentName = ''
+          $parentPath = ''
+          $shouldEmit = $true
+          if ($kind -eq 'start') {
+            try {
+              $proc = Get-CimInstance Win32_Process -Filter ('ProcessId = ' + $pidValue) -ErrorAction Stop
+              if ($proc.ExecutablePath) { $path = [string]$proc.ExecutablePath }
+            } catch {}
+            try {
+              $parentProc = Get-CimInstance Win32_Process -Filter ('ProcessId = ' + $parentPid) -ErrorAction Stop
+              if ($parentProc.Name) { $parentName = [string]$parentProc.Name }
+              if ($parentProc.ExecutablePath) { $parentPath = [string]$parentProc.ExecutablePath }
+            } catch {}
+            $cache[$pidValue] = @{ Path = $path; ParentPID = $parentPid; ParentName = $parentName; ParentPath = $parentPath; ProcessName = $name }
+          } elseif ($cache.ContainsKey($pidValue) -and $cache[$pidValue].ProcessName -eq $name) {
+            $cached = $cache[$pidValue]
+            $path = [string]$cached.Path
+            $parentPid = [uint32]$cached.ParentPID
+            $parentName = [string]$cached.ParentName
+            $parentPath = [string]$cached.ParentPath
+            $cache.Remove($pidValue)
+          } else {
+            # A reconciliation pass may already have emitted the stop event.
+            $shouldEmit = $false
+          }
+          if ($shouldEmit) {
+            $record = [pscustomobject]@{
+              type = $kind
+              processName = $name
+              processId = $pidValue
+              parentProcessId = $parentPid
+              parentProcessName = $parentName
+              parentExecutablePath = $parentPath
+              executablePath = $path
+              timestamp = [DateTime]::UtcNow.ToString('o')
+            }
+            [Console]::Out.WriteLine(($record | ConvertTo-Json -Compress))
+            [Console]::Out.Flush()
+          }
         }
-        $record = [pscustomobject]@{
-          type = $kind
-          processName = $name
-          processId = $pidValue
-          parentProcessId = $parentPid
-          parentProcessName = $parentName
-          parentExecutablePath = $parentPath
-          executablePath = $path
-          timestamp = [DateTime]::UtcNow.ToString('o')
-        }
-        [Console]::Out.WriteLine(($record | ConvertTo-Json -Compress))
-        [Console]::Out.Flush()
+      } finally {
+        Remove-Event -EventIdentifier $evt.EventIdentifier -ErrorAction SilentlyContinue
       }
-    } finally {
-      Remove-Event -EventIdentifier $evt.EventIdentifier -ErrorAction SilentlyContinue
+    }
+
+    # WMI stop notifications are the primary source. Reconcile against a live
+    # process snapshot every five seconds so a missed notification cannot leave
+    # an exited PID in the UI forever.
+    if ([DateTime]::UtcNow -ge $nextReconcile) {
+      $nextReconcile = [DateTime]::UtcNow.AddSeconds(5)
+      try {
+        $filter = "Name='RiotClientServices.exe' OR Name='RiotClientUx.exe' OR Name='LeagueClient.exe' OR Name='LeagueClientUx.exe' OR Name='League of Legends.exe' OR Name='SGuard64.exe' OR Name='SGuardSvc64.exe'"
+        $current = Get-CimInstance -ClassName Win32_Process -Filter $filter -ErrorAction Stop
+        $seen = @{}
+        foreach ($proc in $current) {
+          $pidValue = [uint32]$proc.ProcessId
+          $seen[[string]$pidValue] = $true
+          if (-not $cache.ContainsKey($pidValue) -or $cache[$pidValue].ProcessName -ne [string]$proc.Name) {
+            $parentName = ''
+            $parentPath = ''
+            $parentPid = [uint32]$proc.ParentProcessId
+            try {
+              $parentProc = Get-CimInstance Win32_Process -Filter ('ProcessId = ' + $parentPid) -ErrorAction Stop
+              if ($parentProc.Name) { $parentName = [string]$parentProc.Name }
+              if ($parentProc.ExecutablePath) { $parentPath = [string]$parentProc.ExecutablePath }
+            } catch {}
+            $cache[$pidValue] = @{ Path = [string]$proc.ExecutablePath; ParentPID = $parentPid; ParentName = $parentName; ParentPath = $parentPath; ProcessName = [string]$proc.Name }
+            $record = [pscustomobject]@{
+              type = 'snapshot'
+              processName = [string]$proc.Name
+              processId = $pidValue
+              parentProcessId = $parentPid
+              parentProcessName = $parentName
+              parentExecutablePath = $parentPath
+              executablePath = [string]$proc.ExecutablePath
+              timestamp = [DateTime]::UtcNow.ToString('o')
+            }
+            [Console]::Out.WriteLine(($record | ConvertTo-Json -Compress))
+          } elseif (-not $cache[$pidValue].Path -and $proc.ExecutablePath) {
+            $cache[$pidValue].Path = [string]$proc.ExecutablePath
+          }
+        }
+        foreach ($key in @($cache.Keys)) {
+          $pidValue = [uint32]$key
+          if (-not $seen.ContainsKey([string]$pidValue)) {
+            $cached = $cache[$pidValue]
+            $record = [pscustomobject]@{
+              type = 'stop'
+              processName = [string]$cached.ProcessName
+              processId = $pidValue
+              parentProcessId = [uint32]$cached.ParentPID
+              parentProcessName = [string]$cached.ParentName
+              parentExecutablePath = [string]$cached.ParentPath
+              executablePath = [string]$cached.Path
+              timestamp = [DateTime]::UtcNow.ToString('o')
+            }
+            [Console]::Out.WriteLine(($record | ConvertTo-Json -Compress))
+            $cache.Remove($pidValue)
+          }
+        }
+        [Console]::Out.Flush()
+        $reconcileErrorReported = $false
+      } catch {
+        if (-not $reconcileErrorReported) {
+          $record = [pscustomobject]@{ type = 'diagnostic'; processName = 'ACE-WMI'; processId = [uint32]$PID; parentProcessId = [uint32]0; executablePath = ''; detail = ('进程快照校准失败: ' + $_.Exception.Message); timestamp = [DateTime]::UtcNow.ToString('o') }
+          [Console]::Out.WriteLine(($record | ConvertTo-Json -Compress))
+          [Console]::Out.Flush()
+          $reconcileErrorReported = $true
+        }
+      }
     }
   }
 } finally {
