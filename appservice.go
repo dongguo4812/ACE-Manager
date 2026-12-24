@@ -56,22 +56,7 @@ func(s *AppService)StartProcessMonitor()error{
   s.monitorMu.Lock()
   s.monitorStatus.Events=append(s.monitorStatus.Events,event)
   if len(s.monitorStatus.Events)>1000{s.monitorStatus.Events=append([]processwatch.Event(nil),s.monitorStatus.Events[len(s.monitorStatus.Events)-1000:]...)}
-  switch event.Type {
-  case "start", "snapshot":
-   replaced:=false
-   for i,active:=range s.monitorStatus.ActiveProcesses {
-    if active.ProcessID==event.ProcessID { s.monitorStatus.ActiveProcesses[i]=event; replaced=true; break }
-   }
-   if !replaced { s.monitorStatus.ActiveProcesses=append(s.monitorStatus.ActiveProcesses,event) }
-  case "stop":
-   for i:=len(s.monitorStatus.ActiveProcesses)-1;i>=0;i-- {
-    active:=s.monitorStatus.ActiveProcesses[i]
-    if active.ProcessID==event.ProcessID && strings.EqualFold(active.ProcessName,event.ProcessName) {
-     s.monitorStatus.ActiveProcesses=append(s.monitorStatus.ActiveProcesses[:i],s.monitorStatus.ActiveProcesses[i+1:]...)
-     break
-    }
-   }
-  }
+  applyProcessEvent(&s.monitorStatus,event)
   s.monitorMu.Unlock()
   s.logger.Info("捕获进程生命周期事件","event_type",event.Type,"process_name",event.ProcessName,"pid",event.ProcessID,"parent_pid",event.ParentProcessID,"path",event.ExecutablePath,"timestamp",event.Timestamp)
  },func(watchErr error){
@@ -109,4 +94,24 @@ func(s *AppService)Close(){
  s.mu.Lock();for _,task:=range s.scans{task.cancel()};s.mu.Unlock()
  if err:=s.StopProcessMonitor();err!=nil{s.logger.Error("关闭进程监控失败","error",err)}
  s.logger.Info("应用后台任务已清理")
+}
+
+
+// applyProcessEvent 以 PID 和进程名关联快照、启动与退出事件，避免退出事件误删已复用 PID 的其他进程。
+func applyProcessEvent(status *ProcessMonitorStatus,event processwatch.Event){
+ switch event.Type {
+ case "start","snapshot":
+  for i,active:=range status.ActiveProcesses {
+   if active.ProcessID==event.ProcessID { status.ActiveProcesses[i]=event; return }
+  }
+  status.ActiveProcesses=append(status.ActiveProcesses,event)
+ case "stop":
+  for i:=len(status.ActiveProcesses)-1;i>=0;i-- {
+   active:=status.ActiveProcesses[i]
+   if active.ProcessID==event.ProcessID && strings.EqualFold(active.ProcessName,event.ProcessName) {
+    status.ActiveProcesses=append(status.ActiveProcesses[:i],status.ActiveProcesses[i+1:]...)
+    return
+   }
+  }
+ }
 }
