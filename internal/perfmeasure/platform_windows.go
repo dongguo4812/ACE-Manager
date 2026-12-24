@@ -27,10 +27,10 @@ var (
  procGetProcessIoCounters = kernel32.NewProc("GetProcessIoCounters")
 )
 
-const processQueryLimitedInformation = 0x1000
+const processQueryInformation = 0x0400
 
 func capturePlatform(pid uint32)(Sample,error){
- handle,_,callErr:=procOpenProcess.Call(processQueryLimitedInformation,0,uintptr(pid))
+ handle,_,callErr:=procOpenProcess.Call(processQueryInformation,0,uintptr(pid))
  if handle==0{return Sample{},fmt.Errorf("打开进程 %d 失败（只读查询权限）: %w",pid,callErr)}
  defer procCloseHandle.Call(handle)
  var creation,exit,kernel,user filetime
