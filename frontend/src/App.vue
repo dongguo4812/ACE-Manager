@@ -3,7 +3,7 @@ import {computed,onMounted,onUnmounted,ref} from "vue";
 import {AppService} from "../bindings/github.com/dongguo4812/ACE-Manager";
 type PageKey="overview"|"instances"|"monitor"|"optimizer"|"settings";
 type ACEInstance={path:string;version:string;sha256:string;signature:string;signatureStatus:string;signer:string;signatureDetail:string;change?:string;previousSha256?:string};
-type ScanStatus={id:string;state:string;currentPath:string;scannedDirectories:number;foundCandidates:number;instances:ACEInstance[];issues:{path:string;error:string}[];error:string};
+type ScanStatus={id:string;state:string;currentPath:string;scannedDirectories:number;foundCandidates:number;instances:ACEInstance[];issues:{path:string;error:string;category:string}[];error:string};
 const activePage=ref<PageKey>("overview"),retentionDays=ref(30),logDirectory=ref(""),saving=ref(false),settingsMessage=ref(""),settingsError=ref(false),customRoot=ref(""),scanRoots=ref<string[]>([]),scanStatus=ref<ScanStatus|null>(null),scanError=ref("");
 const scanning=computed(()=>scanStatus.value?.state==="running");let pollHandle:ReturnType<typeof setInterval>|undefined;
 const pageTitle=computed(()=>({overview:"运行概览",instances:"ACE 实例",monitor:"进程监控",optimizer:"性能优化",settings:"日志与设置"}[activePage.value]));
