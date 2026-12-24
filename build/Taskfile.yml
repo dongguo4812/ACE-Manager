@@ -12,10 +12,11 @@ tasks:
     dir: frontend
     sources:
       - package.json
+      - package-lock.json
     generates:
       - node_modules/.package-lock.json
     cmds:
-      - npm.cmd install
+      - npm.cmd ci
 
   build:frontend:
     summary: Build the frontend and generate Wails bindings
