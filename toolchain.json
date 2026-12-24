@@ -3,11 +3,15 @@
   "platform": "windows",
   "architecture": "amd64",
   "tools": {
-    "go": "1.27.3",
+    "go": "1.27.5",
     "node": "22.14.0",
     "npm": "10.9.2",
     "wails": "3.2.0",
     "task": "3.43.3"
+  },
+  "archives": {
+    "goWindowsAmd64Sha256": "d32fac0b088b92c35df5c230fd5e8a71f3b68c5196c5c53dd349cbcb989e1847",
+    "nodeWindowsX64Sha256": "55b639295920b219bb2acbcfa00f90393a2789095b7323f79475c9f34795f217"
   },
   "cache": {
     "scope": "project",
