@@ -1,5 +1,5 @@
 package main
-import("context";"crypto/rand";"crypto/sha256";"encoding/hex";"encoding/json";"errors";"fmt";"io";"os";"path/filepath";"strings";"sync";"time";"github.com/dongguo4812/ACE-Manager/internal/ace";"github.com/dongguo4812/ACE-Manager/internal/logging";"github.com/dongguo4812/ACE-Manager/internal/processwatch")
+import("context";"crypto/rand";"crypto/sha256";"encoding/hex";"encoding/json";"errors";"fmt";"io";"os";"path/filepath";"strings";"sync";"time";"github.com/dongguo4812/ACE-Manager/internal/ace";"github.com/dongguo4812/ACE-Manager/internal/logging";"github.com/dongguo4812/ACE-Manager/internal/processwatch";"github.com/dongguo4812/ACE-Manager/internal/perfmeasure")
 type LogSettings struct{RetentionDays int `json:"retentionDays"`;LogDirectory string `json:"logDirectory"`}
 type appSettings struct{LogRetentionDays int `json:"logRetentionDays"`}
 type ACEScanStatus struct{ID string `json:"id"`;State string `json:"state"`;CurrentPath string `json:"currentPath"`;ScannedDirectories int `json:"scannedDirectories"`;FoundCandidates int `json:"foundCandidates"`;Instances []ace.Instance `json:"instances"`;Issues []ace.ScanIssue `json:"issues"`;Error string `json:"error"`}
@@ -162,4 +162,69 @@ func(s *AppService)SetACEInstanceVerification(path string,verified bool)error{
  if err=os.Rename(tmp,s.instanceStorePath);err!=nil{_ = os.Remove(tmp);return fmt.Errorf("替换 ACE 实例快照失败: %w",err)}
  s.logger.Info("ACE 实例人工核验状态已更新","path",path,"manually_verified",verified)
  return nil
+}
+
+
+type PerformanceMeasurement struct{
+ ProcessName string `json:"processName"`
+ ProcessID uint32 `json:"processId"`
+ ExecutablePath string `json:"executablePath"`
+ ElapsedMilliseconds int64 `json:"elapsedMilliseconds"`
+ CPUPercent float64 `json:"cpuPercent"`
+ ReadBytesPerSecond float64 `json:"readBytesPerSecond"`
+ WriteBytesPerSecond float64 `json:"writeBytesPerSecond"`
+ ReadOperationsPerSecond float64 `json:"readOperationsPerSecond"`
+ WriteOperationsPerSecond float64 `json:"writeOperationsPerSecond"`
+ MeasuredAt string `json:"measuredAt"`
+ Error string `json:"error"`
+}
+
+// MeasureACEPerformance 只读采集 ACE 进程 CPU 时间与磁盘 I/O 计数器，不修改进程优先级或亲和性。
+func(s *AppService)MeasureACEPerformance()([]PerformanceMeasurement,error){
+ s.monitorMu.RLock()
+ if s.monitorStatus.State!="running"{s.monitorMu.RUnlock();return nil,fmt.Errorf("请先启动进程监控，再采集 ACE 性能基线")}
+ active:=append([]processwatch.Event(nil),s.monitorStatus.ActiveProcesses...)
+ s.monitorMu.RUnlock()
+ targets:=[]processwatch.Event{}
+ seen:=map[uint32]bool{}
+ for _,event:=range active{
+  name:=strings.ToLower(event.ProcessName)
+  if (name=="sguard64.exe"||name=="sguardsvc64.exe")&&!seen[event.ProcessID]{targets=append(targets,event);seen[event.ProcessID]=true}
+ }
+ if len(targets)==0{return nil,fmt.Errorf("当前没有观察到 SGuard64.exe 或 SGuardSvc64.exe 进程")}
+ results:=make([]PerformanceMeasurement,0,len(targets))
+ before:=map[uint32]perfmeasure.Sample{}
+ for _,event:=range targets{
+  result:=PerformanceMeasurement{ProcessName:event.ProcessName,ProcessID:event.ProcessID,ExecutablePath:event.ExecutablePath}
+  sample,err:=perfmeasure.Capture(event.ProcessID)
+  if err!=nil{result.Error=err.Error()}else{before[event.ProcessID]=sample}
+  results=append(results,result)
+ }
+ if len(before)==0{return results,nil}
+ time.Sleep(time.Second)
+ s.monitorMu.RLock()
+ current:=append([]processwatch.Event(nil),s.monitorStatus.ActiveProcesses...)
+ s.monitorMu.RUnlock()
+ for i:=range results{
+  first,ok:=before[results[i].ProcessID]
+  if !ok{continue}
+  stillActive:=false
+  for _,event:=range current{
+   if event.ProcessID==results[i].ProcessID&&strings.EqualFold(event.ProcessName,results[i].ProcessName){stillActive=true;break}
+  }
+  if !stillActive{results[i].Error="采样期间进程退出或已不再被监听器观察到";continue}
+  last,err:=perfmeasure.Capture(results[i].ProcessID)
+  if err!=nil{results[i].Error=err.Error();continue}
+  delta,err:=perfmeasure.Compare(first,last)
+  if err!=nil{results[i].Error=err.Error();continue}
+  results[i].ElapsedMilliseconds=delta.Elapsed.Milliseconds()
+  results[i].CPUPercent=delta.CPUPercent
+  results[i].ReadBytesPerSecond=delta.ReadBytesPerSecond
+  results[i].WriteBytesPerSecond=delta.WriteBytesPerSecond
+  results[i].ReadOperationsPerSecond=delta.ReadOperationsPerSecond
+  results[i].WriteOperationsPerSecond=delta.WriteOperationsPerSecond
+  results[i].MeasuredAt=last.CapturedAt.UTC().Format(time.RFC3339Nano)
+  s.logger.Info("ACE 性能基线采样完成","process_name",results[i].ProcessName,"pid",results[i].ProcessID,"cpu_percent",delta.CPUPercent,"read_bytes_per_second",delta.ReadBytesPerSecond,"write_bytes_per_second",delta.WriteBytesPerSecond)
+ }
+ return results,nil
 }
