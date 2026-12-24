@@ -158,16 +158,24 @@ func inspect(path string) (Instance, error) {
 		evidence, evidenceErr := readWindowsEvidence(path)
 		if evidenceErr != nil {
 			item.SignatureDetail = "Windows 签名/版本信息读取失败: " + evidenceErr.Error()
-			return item, nil
+		} else {
+			if evidence.Version != "" { item.Version = evidence.Version }
+			item.Signer = evidence.Signer
+			item.SignatureDetail = evidence.Message
+			item.Signature = evidence.Status
+			item.SignatureStatus = classifySignature(evidence.Status)
+			if item.SignatureStatus == SignatureUnverified && item.SignatureDetail == "" {
+				item.SignatureDetail = "Windows 未返回可识别或可验证的签名状态"
+			}
 		}
-		if evidence.Version != "" { item.Version = evidence.Version }
-		item.Signer = evidence.Signer
-		item.SignatureDetail = evidence.Message
-		item.Signature = evidence.Status
-		item.SignatureStatus = classifySignature(evidence.Status)
-		if item.SignatureStatus == SignatureUnverified && item.SignatureDetail == "" {
-			item.SignatureDetail = "Windows 未返回可识别或可验证的签名状态"
-		}
+	}
+	// 检查读取期间文件是否被修改或替换，避免哈希与签名证据来自不同版本。
+	openedAfter, err := file.Stat()
+	if err != nil { return Instance{}, fmt.Errorf("复查候选文件属性失败: %w", err) }
+	currentPathInfo, err := os.Stat(path)
+	if err != nil { return Instance{}, fmt.Errorf("复查候选路径失败: %w", err) }
+	if !os.SameFile(info, currentPathInfo) || openedAfter.Size() != info.Size() || !openedAfter.ModTime().Equal(info.ModTime()) {
+		return Instance{}, fmt.Errorf("扫描期间候选文件发生变化或被替换，请重新扫描")
 	}
 	return item, nil
 }
