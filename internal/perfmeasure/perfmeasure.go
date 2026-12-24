@@ -17,6 +17,8 @@ type Sample struct {
  AffinityMask uint64 `json:"affinityMask"`
  SystemAffinityMask uint64 `json:"systemAffinityMask"`
  AffinityAvailable bool `json:"affinityAvailable"`
+ IOAvailable bool `json:"ioAvailable"`
+ IOError string `json:"ioError"`
 }
 
 type Delta struct {
@@ -26,9 +28,14 @@ type Delta struct {
  WriteBytesPerSecond float64 `json:"writeBytesPerSecond"`
  ReadOperationsPerSecond float64 `json:"readOperationsPerSecond"`
  WriteOperationsPerSecond float64 `json:"writeOperationsPerSecond"`
+ IOAvailable bool `json:"ioAvailable"`
+ IOError string `json:"ioError"`
 }
 
 func Capture(pid uint32)(Sample,error){return capturePlatform(pid)}
+
+func ioError(before,after Sample)string{if !after.IOAvailable{return after.IOError};if !before.IOAvailable{return before.IOError};return ""}
+func ioRate(after,before uint64,seconds float64,available bool)float64{if !available{return 0};return float64(after-before)/seconds}
 
 func Compare(before,after Sample)(Delta,error){
  if before.PID==0||before.PID!=after.PID{return Delta{},fmt.Errorf("性能样本 PID 不匹配")}
@@ -40,10 +47,12 @@ func Compare(before,after Sample)(Delta,error){
  return Delta{
   Elapsed:elapsed,
   CPUPercent:float64(after.CPUTime100ns-before.CPUTime100ns)*10000/float64(elapsed.Nanoseconds()),
-  ReadBytesPerSecond:float64(after.ReadBytes-before.ReadBytes)/seconds,
-  WriteBytesPerSecond:float64(after.WriteBytes-before.WriteBytes)/seconds,
-  ReadOperationsPerSecond:float64(after.ReadOperations-before.ReadOperations)/seconds,
-  WriteOperationsPerSecond:float64(after.WriteOperations-before.WriteOperations)/seconds,
+  IOAvailable:before.IOAvailable&&after.IOAvailable,
+  IOError:ioError(before,after),
+  ReadBytesPerSecond:ioRate(after.ReadBytes,before.ReadBytes,seconds,before.IOAvailable&&after.IOAvailable),
+  WriteBytesPerSecond:ioRate(after.WriteBytes,before.WriteBytes,seconds,before.IOAvailable&&after.IOAvailable),
+  ReadOperationsPerSecond:ioRate(after.ReadOperations,before.ReadOperations,seconds,before.IOAvailable&&after.IOAvailable),
+  WriteOperationsPerSecond:ioRate(after.WriteOperations,before.WriteOperations,seconds,before.IOAvailable&&after.IOAvailable),
  },nil
 }
 
