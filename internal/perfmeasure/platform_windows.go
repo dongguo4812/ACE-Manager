@@ -40,7 +40,7 @@ func capturePlatform(pid uint32)(Sample,error){
  ok,_,callErr=procGetProcessIoCounters.Call(handle,uintptr(unsafe.Pointer(&counters)))
  if ok==0{return Sample{},fmt.Errorf("读取进程 %d I/O 计数失败: %w",pid,callErr)}
  cpu:=filetimeValue(kernel)+filetimeValue(user)
- return Sample{PID:pid,CapturedAt:time.Now(),CPUTime100ns:cpu,ReadBytes:counters.ReadTransferCount,WriteBytes:counters.WriteTransferCount,ReadOperations:counters.ReadOperationCount,WriteOperations:counters.WriteOperationCount},nil
+ return Sample{PID:pid,CapturedAt:time.Now(),CreationTime100ns:filetimeValue(creation),CPUTime100ns:cpu,ReadBytes:counters.ReadTransferCount,WriteBytes:counters.WriteTransferCount,ReadOperations:counters.ReadOperationCount,WriteOperations:counters.WriteOperationCount},nil
 }
 
 func filetimeValue(value filetime)uint64{return uint64(value.High)<<32|uint64(value.Low)}
