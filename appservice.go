@@ -266,7 +266,7 @@ func(s *AppService)ApplyACEProcessPriority(pid uint32)error{
  if err:=s.requireManuallyVerifiedACEInstance(target.ExecutablePath);err!=nil{return err}
  s.priorityMu.Lock()
  defer s.priorityMu.Unlock()
- state,err:=perfmeasure.ReadPriority(pid)
+ state,err:=elevation.ReadPriority(pid)
  if err!=nil{return err}
  if record,ok:=s.priorityRestore[pid];ok&&record.CreationTime100ns==state.CreationTime100ns{return fmt.Errorf("该进程已由 ACE Manager 调整过优先级")}
  if state.ExecutablePath==""||!strings.EqualFold(filepath.Clean(state.ExecutablePath),filepath.Clean(target.ExecutablePath)){return fmt.Errorf("进程实际映像路径与已核验实例不一致，拒绝调整")}
