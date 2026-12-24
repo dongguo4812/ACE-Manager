@@ -10,7 +10,7 @@ vars:
 
 tasks:
   setup:
-    summary: 一键安装固定版本的 Windows 开发工具链与全部依赖
+    summary: 检查并复用系统运行环境，安装项目依赖
     cmds:
       - powershell.exe -NoProfile -ExecutionPolicy Bypass -File ./scripts/setup.ps1 -Mode Setup
 
