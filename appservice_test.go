@@ -67,3 +67,18 @@ func TestApplyProcessEventTracksLifecycleAndPIDReuse(t *testing.T) {
  applyProcessEvent(&status,processwatch.Event{Type:"stop",ProcessName:"SGuard64.exe",ProcessID:42})
  if len(status.ActiveProcesses)!=0 { t.Fatalf("matching stop left active processes: %+v",status.ActiveProcesses) }
 }
+
+func TestManualVerificationPersistsUntilFileChanges(t *testing.T) {
+ service,cleanup:=newPersistenceTestService(t)
+ defer cleanup()
+ path:=`D:\Games\SGuard64.exe`
+ items:=[]ace.Instance{{Path:path,SHA256:"hash-one"}}
+ if err:=service.compareAndPersistInstances(&items);err!=nil{t.Fatalf("persist initial instance: %v",err)}
+ if err:=service.SetACEInstanceVerification(path,true);err!=nil{t.Fatalf("mark instance verified: %v",err)}
+ items=[]ace.Instance{{Path:path,SHA256:"hash-one"}}
+ if err:=service.compareAndPersistInstances(&items);err!=nil{t.Fatalf("persist unchanged instance: %v",err)}
+ if !items[0].ManuallyVerified || items[0].VerifiedAt=="" {t.Fatalf("manual verification was not preserved: %+v",items[0])}
+ items=[]ace.Instance{{Path:path,SHA256:"hash-two"}}
+ if err:=service.compareAndPersistInstances(&items);err!=nil{t.Fatalf("persist modified instance: %v",err)}
+ if items[0].ManuallyVerified || items[0].VerifiedAt!="" {t.Fatalf("verification should be cleared after content changes: %+v",items[0])}
+}
