@@ -121,6 +121,45 @@ func argumentValue(prefix string) string {
 	return ""
 }
 
+type luid struct { LowPart uint32; HighPart int32 }
+type luidAndAttributes struct { Luid luid; Attributes uint32 }
+type tokenPrivileges struct { PrivilegeCount uint32; Privileges [1]luidAndAttributes }
+
+// enableDebugPrivilege 仅在受限的优先级操作中启用 SeDebugPrivilege。
+// 管理员令牌默认未必启用该特权；即使 UAC 已授权，OpenProcess 仍可能因此返回 Access Denied。
+func enableDebugPrivilege() error {
+ advapi32 := syscall.NewLazyDLL("advapi32.dll")
+ kernel32 := syscall.NewLazyDLL("kernel32.dll")
+ openToken := advapi32.NewProc("OpenProcessToken")
+ getTokenInfo := advapi32.NewProc("GetTokenInformation")
+ lookupPrivilege := advapi32.NewProc("LookupPrivilegeValueW")
+ adjustPrivileges := advapi32.NewProc("AdjustTokenPrivileges")
+ getCurrentProcess := kernel32.NewProc("GetCurrentProcess")
+ closeHandle := kernel32.NewProc("CloseHandle")
+ var token uintptr
+ process, _, _ := getCurrentProcess.Call()
+ ok, _, callErr := openToken.Call(process, 0x0008|0x0020, uintptr(unsafe.Pointer(&token)))
+ if ok == 0 { return fmt.Errorf("打开管理员令牌失败: %w", callErr) }
+ defer closeHandle.Call(token)
+ var elevation uint32
+ var returned uint32
+ ok, _, callErr = getTokenInfo.Call(token, 20, uintptr(unsafe.Pointer(&elevation)), unsafe.Sizeof(elevation), uintptr(unsafe.Pointer(&returned)))
+ if ok == 0 { return fmt.Errorf("检查管理员令牌失败: %w", callErr) }
+ if elevation == 0 { return fmt.Errorf("管理员辅助进程未获得提升令牌；拒绝执行优先级修改") }
+ name, _ := syscall.UTF16PtrFromString("SeDebugPrivilege")
+ var privileges tokenPrivileges
+ ok, _, callErr = lookupPrivilege.Call(0, uintptr(unsafe.Pointer(name)), uintptr(unsafe.Pointer(&privileges.Privileges[0].Luid)))
+ if ok == 0 { return fmt.Errorf("查询 SeDebugPrivilege 失败: %w", callErr) }
+ privileges.PrivilegeCount = 1
+ privileges.Privileges[0].Attributes = 0x00000002
+ ok, _, callErr = adjustPrivileges.Call(token, 0, uintptr(unsafe.Pointer(&privileges)), 0, 0, 0)
+ if ok == 0 { return fmt.Errorf("启用 SeDebugPrivilege 失败: %w", callErr) }
+ if errno, ok := callErr.(syscall.Errno); ok && errno == 1300 {
+  return fmt.Errorf("管理员令牌未分配 SeDebugPrivilege，无法访问目标进程")
+ }
+ return nil
+}
+
 func serveHelper(conn net.Conn) error {
 	reader := bufio.NewReader(conn)
 	decoder := json.NewDecoder(reader)
@@ -184,6 +223,11 @@ func serveHelper(conn net.Conn) error {
 				res.Priority = &state
 			}
 		case "priority_set":
+			if err := enableDebugPrivilege(); err != nil {
+				res.OK = false
+				res.Error = err.Error()
+				break
+			}
 			if req.PID == 0 || req.CreationTime == 0 {
 				res.OK = false
 				res.Error = "进程身份参数无效"
