@@ -21,7 +21,27 @@ function removeScanRoot(v:string){scanRoots.value=scanRoots.value.filter(x=>x!==
 async function startScan(){if(scanning.value)return;scanError.value="";scanStatus.value=null;try{const id=await AppService.StartACEScan(scanRoots.value);await refreshScan(id);if(pollHandle)clearInterval(pollHandle);pollHandle=setInterval(()=>void refreshScan(id),500)}catch(e){scanError.value=String(e)}}
 async function refreshScan(id:string){try{const s=await AppService.GetACEScanStatus(id);scanStatus.value=s;if(s.state!=="running"&&pollHandle){clearInterval(pollHandle);pollHandle=undefined}}catch(e){scanError.value=String(e);if(pollHandle)clearInterval(pollHandle);pollHandle=undefined}}
 async function cancelScan(){if(scanStatus.value&&scanning.value){try{await AppService.CancelACEScan(scanStatus.value.id)}catch(e){scanError.value=String(e)}}}
-async function refreshMonitor(){try{monitorStatus.value=await AppService.GetProcessMonitorStatus();if((monitorStatus.value.state==="stopped"||monitorStatus.value.state==="error")&&monitorPollHandle){clearInterval(monitorPollHandle);monitorPollHandle=undefined}}catch(e){monitorStatus.value.error=String(e)}}
+async function refreshMonitor(){
+ try{
+  monitorStatus.value=await AppService.GetProcessMonitorStatus();
+  if(monitorStatus.value.state!=="running"){
+   // 监控停止或异常后，不再把上次会话的采样/优先级显示为当前状态。
+   performanceMeasurements.value=[];
+  }else{
+   const active=monitorStatus.value.activeProcesses||[];
+   const normalize=(value:string)=>value.replaceAll("\\\\","/").toLowerCase();
+   performanceMeasurements.value=performanceMeasurements.value.filter(item=>{
+    const process=active.find(p=>p.processId===item.processId&&p.processName.toLowerCase()===item.processName.toLowerCase());
+    if(!process)return false;
+    if(process.executablePath&&item.executablePath&&normalize(process.executablePath)!==normalize(item.executablePath))return false;
+    // 同 PID/名称重新启动时，较新的启动事件意味着旧采样已过期。
+    if(process.timestamp&&item.measuredAt&&Date.parse(process.timestamp)>Date.parse(item.measuredAt))return false;
+    return true;
+   });
+  }
+  if((monitorStatus.value.state==="stopped"||monitorStatus.value.state==="error")&&monitorPollHandle){clearInterval(monitorPollHandle);monitorPollHandle=undefined}
+ }catch(e){monitorStatus.value.error=String(e)}
+}
 async function startMonitor(){try{await AppService.StartProcessMonitor();await refreshMonitor();if(monitorPollHandle)clearInterval(monitorPollHandle);monitorPollHandle=setInterval(()=>void refreshMonitor(),500);if(activePage.value==="optimizer")await measurePerformance()}catch(e){monitorStatus.value.error=String(e);await refreshMonitor()}}
 async function stopMonitor(){try{await AppService.StopProcessMonitor();await refreshMonitor()}catch(e){monitorStatus.value.error=String(e)}}
 async function toggleMonitor(){if(monitorButtonDisabled.value)return;if(monitorStatus.value.state==="running"){await stopMonitor()}else{await startMonitor()}}
