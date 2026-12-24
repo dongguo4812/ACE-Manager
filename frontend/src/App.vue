@@ -70,6 +70,7 @@ function priorityClassLabel(value:number){
 function currentPriorityLabel(pid:number){
  const item=performanceMeasurements.value.find(x=>x.processId===pid);
  if(!item)return "尚未读取，请先采集基线";
+ if(item.error)return "无法读取（性能采样失败）";
  if(item.priorityError)return "读取失败："+item.priorityError;
  return priorityClassLabel(item.priorityClass);
 }
