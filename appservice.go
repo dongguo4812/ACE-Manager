@@ -213,6 +213,7 @@ type PerformanceMeasurement struct{
  IOAvailable bool `json:"ioAvailable"`
  IOError string `json:"ioError"`
  PriorityClass uint32 `json:"priorityClass"`
+ PriorityManaged bool `json:"priorityManaged"`
  PriorityError string `json:"priorityError"`
  MeasuredAt string `json:"measuredAt"`
  Error string `json:"error"`
@@ -275,7 +276,7 @@ func(s *AppService)MeasureACEPerformance()([]PerformanceMeasurement,error){
   priorityState,priorityErr:=elevation.ReadPriority(event.ProcessID)
   if priorityErr!=nil{result.PriorityError=priorityErr.Error()
   }else if err==nil&&priorityState.CreationTime100ns!=sample.CreationTime100ns{result.PriorityError="读取优先级时进程身份发生变化，已忽略该结果"
-  }else{result.PriorityClass=priorityState.PriorityClass}
+  }else{result.PriorityClass=priorityState.PriorityClass;s.priorityMu.Lock();record,managed:=s.priorityRestore[event.ProcessID];result.PriorityManaged=managed&&record.CreationTime100ns==priorityState.CreationTime100ns&&record.AppliedPriority==priorityState.PriorityClass;s.priorityMu.Unlock()}
   results=append(results,result)
  }
  if len(before)==0{return results,nil}
