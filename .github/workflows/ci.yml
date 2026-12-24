@@ -24,6 +24,14 @@ jobs:
             $parseErrors | Format-List *
             exit 1
           }
+      - name: Validate Windows elevation manifest
+        shell: powershell
+        run: |
+          [xml]$manifest = Get-Content -Raw (Join-Path $PWD "build/windows/wails.exe.manifest")
+          $level = $manifest.SelectSingleNode("//*[local-name()='requestedExecutionLevel']").GetAttribute("level")
+          if ($level -ne "requireAdministrator") {
+            throw "Expected requireAdministrator in Windows application manifest; got '$level'"
+          }
       - uses: actions/setup-go@v5
         with:
           go-version: "1.27.5"
