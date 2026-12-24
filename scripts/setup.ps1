@@ -63,6 +63,7 @@ function Resolve-SystemToolchain {
     $NpmVersionText = (& $NpmCmd --version).Trim()
     $NpmVersion = [version]$NpmVersionText
     $script:NpmVersionText = $NpmVersionText
+    $script:NpmVersionText = $NpmVersionText
     if ($NpmVersion -lt [version]"10.9.0") {
         throw "系统 npm 版本 $NpmVersionText 过低，项目最低要求为 10.9.0。不会自动安装或覆盖系统 npm。"
     }
@@ -162,7 +163,7 @@ try {
         $script:TaskExe = Join-Path $BinRoot "task.exe"
         if (-not (Test-Path $TaskExe)) {
             Write-Step "系统未安装 Task，仅在项目 .tools\\bin 安装 Task。"
-            Invoke-Checked $GoExe @("install", "github.com/go-task/task/v3/cmd/task@v$($Manifest.tools.task)")
+            Invoke-Checked $GoExe @("install", "github.com/go-task/task/v3/cmd/task@v$($Manifest.recommendedVersions.task)")
         }
         else {
             Write-Step "复用项目内 Task：$TaskExe"
@@ -170,7 +171,7 @@ try {
     }
 
     Write-Step "生成 Wails 3.2.0 前端绑定..."
-    Invoke-Checked $GoExe @("run", "github.com/wailsapp/wails/v3/cmd/wails3@v$($Manifest.tools.wails)", "generate", "bindings", "-ts", "-clean=true")
+    Invoke-Checked $GoExe @("run", "github.com/wailsapp/wails/v3/cmd/wails3@v$($Manifest.recommendedVersions.wails)", "generate", "bindings", "-ts", "-clean=true")
 
     Write-Step "初始化完成。Go、Node.js、npm 复用系统已有安装；仅 Task（系统缺少时）和缓存使用 .tools 目录。"
     Write-Step "首次初始化生成的 go.sum 与 frontend/package-lock.json 应提交到版本库，以便后续严格复现。"
