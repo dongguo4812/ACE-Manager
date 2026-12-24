@@ -1,0 +1,27 @@
+version: '3'
+
+includes:
+  common: ../Taskfile.yml
+
+tasks:
+  build:
+    summary: Build ACE Manager for Windows
+    deps:
+      - task: common:build:frontend
+        vars:
+          BUILD_FLAGS: "-buildvcs=false"
+          PRODUCTION: '{{.PRODUCTION | default "false"}}'
+    cmds:
+      - powershell -NoProfile -Command "New-Item -ItemType Directory -Force -Path '{{.BIN_DIR}}' | Out-Null"
+      - go build {{.BUILD_FLAGS}} -o {{.BIN_DIR}}/{{.APP_NAME}}.exe .
+    vars:
+      BUILD_FLAGS: '{{if eq .PRODUCTION "true"}}-tags production -trimpath -buildvcs=false -ldflags="-w -s -H windowsgui"{{else}}-buildvcs=false{{end}}'
+    env:
+      GOOS: windows
+      CGO_ENABLED: "0"
+      GOARCH: '{{.ARCH | default "amd64"}}'
+
+  run:
+    summary: Run the Windows desktop application
+    cmds:
+      - '{{.BIN_DIR}}/{{.APP_NAME}}.exe'

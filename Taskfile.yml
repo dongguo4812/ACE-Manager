@@ -1,22 +1,47 @@
 version: '3'
 
+includes:
+  common: ./build/Taskfile.yml
+  windows: ./build/windows/Taskfile.yml
+
+vars:
+  APP_NAME: "ACE-Manager"
+  BIN_DIR: "bin"
+  VITE_PORT: '{{.WAILS_VITE_PORT | default 9245}}'
+
 tasks:
   dev:
-    desc: Start ACE Manager process monitoring
+    summary: Start the ACE Manager desktop application with hot reload
     cmds:
-      - go run ./cmd/ace-manager --watch
+      - wails3 dev -config ./build/config.yml -port {{.VITE_PORT}}
 
-  scan:
-    desc: Scan common directories for ACE candidates
+  build:
+    summary: Build the Windows desktop application
     cmds:
-      - go run ./cmd/ace-manager --scan
+      - task: windows:build
+
+  run:
+    summary: Run the Windows desktop application
+    cmds:
+      - task: windows:run
 
   test:
-    desc: Run all Go tests
+    summary: Run Go tests
     cmds:
       - go test ./...
 
-  build:
-    desc: Build the ACE Manager CLI
+  scan:
+    summary: Scan common directories for ACE candidates
     cmds:
-      - go build -o bin/ace-manager.exe ./cmd/ace-manager
+      - go run ./cmd/ace-manager --scan
+
+  watch:
+    summary: Run the existing CLI process observer
+    cmds:
+      - go run ./cmd/ace-manager --watch
+
+  cli:build:
+    summary: Build the standalone CLI prototype
+    cmds:
+      - powershell -NoProfile -Command "New-Item -ItemType Directory -Force -Path '{{.BIN_DIR}}' | Out-Null"
+      - go build -o {{.BIN_DIR}}/ace-manager-cli.exe ./cmd/ace-manager

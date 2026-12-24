@@ -1,44 +1,63 @@
 # ACE Manager
 
-Windows ACE (AntiCheatExpert) instance discovery, process lifecycle monitoring, and conservative system optimization.
+Windows desktop application for ACE (AntiCheatExpert) instance discovery, process lifecycle monitoring, and conservative system optimization.
 
-> Current status: prototype / observation-only. The first milestone monitors Riot process starts and inventories local ACE candidates. It does not launch, stop, replace, or modify ACE components.
+> Current status: desktop foundation in development. Existing CLI tools are retained for observation and diagnostics. The application does not launch, stop, replace, or modify ACE components.
 
-## First milestone
+## Technology
 
-- Runtime WMI monitoring for RiotClientServices.exe and LeagueClient.exe as candidate triggers.
-- Observe SGuard64.exe and SGuardSvc64.exe as reference events to compare startup order; they are not trigger actions.
-- Log UTC timestamp, process name, PID, parent PID, session ID, and executable path when available.
-- Scan common game/software directories for SGuard64.exe.
-- Record PE validity, SHA-256, and Windows file version / Authenticode metadata when available.
+- Wails v3.2.0
+- Go 1.26+
+- Vue 3 + TypeScript + Vite
+- Structured application logging with Go slog
 
-## Build and run
+## Development
 
-Requires Go 1.23+, Windows PowerShell 5.1+, and [Task](https://taskfile.dev/) installed.
+Requirements:
 
-From the repository root, start the development watcher with:
+- Windows 10 or later
+- Go 1.26+
+- Node.js 22+ and npm
+- Wails v3 CLI (wails3)
+- Task
+
+Start the desktop application:
 
 ```powershell
 task dev
 ```
 
-Other convenience commands:
+Other commands:
 
 ```powershell
-task scan
-task test
-task build
+task build       # Build the desktop application
+task test        # Run Go tests
+task scan        # Run the existing ACE candidate scanner CLI
+task watch       # Run the existing process observation CLI
+task cli:build   # Build the standalone CLI prototype
 ```
 
-Equivalent direct commands are `go run ./cmd/ace-manager --watch` and `go run ./cmd/ace-manager --scan`.
+## Logging
 
-The watcher uses temporary WMI event subscriptions owned by the running process. Closing the program unregisters them. It is not a permanent WMI subscription.
+The desktop application writes all modules to one daily log file under the user's application configuration directory:
 
-## Safety and scope
+```text
+ACE Manager/
+└── logs/
+    ├── ACE-Manager-YYYY-MM-DD.log
+    └── ...
+```
 
-- Discovery is read-only. The scanner never launches an ACE executable.
-- No anti-cheat process/service/driver is terminated, suspended, disabled, replaced, or patched.
-- File presence or a valid signature does not prove that the candidate is the active or compatible ACE instance.
-- CPU affinity and I/O priority remain disabled until measured and implemented as reversible, opt-in settings.
+The log retention period is configurable in the application. The default is 30 days; setting it to 0 keeps logs indefinitely. Old logs are cleaned when the application starts and when the retention setting changes.
 
-See docs/architecture.md for the design and trigger evaluation plan.
+Each record includes a timestamp, severity, and structured fields such as the module and event name. Sensitive credentials and tokens must not be written to logs.
+
+## Current implementation boundary
+
+- The desktop shell and settings service are being established.
+- The existing scanner and WMI watcher remain CLI-only until their behavior is reviewed and integrated into application lifecycle management.
+- ACE file presence, a valid PE header, a hash, or a valid signature does not by itself prove that an instance is active or compatible.
+- No anti-cheat process, service, or driver is terminated, suspended, disabled, replaced, or patched.
+- CPU affinity and I/O scheduling changes remain disabled until measured and implemented as reversible, opt-in operations.
+
+See docs/architecture.md for the architecture and docs/development-roadmap.md for milestones.
