@@ -209,10 +209,11 @@ func(s *AppService)MeasureACEPerformance()([]PerformanceMeasurement,error){
  for i:=range results{
   first,ok:=before[results[i].ProcessID]
   if !ok{continue}
-  stillActive:=stillMonitoring
-  if stillActive { stillActive=false }
-  for _,event:=range current{
-   if event.ProcessID==results[i].ProcessID&&strings.EqualFold(event.ProcessName,results[i].ProcessName){stillActive=true;break}
+  stillActive:=false
+  if stillMonitoring {
+   for _,event:=range current{
+    if event.ProcessID==results[i].ProcessID&&strings.EqualFold(event.ProcessName,results[i].ProcessName){stillActive=true;break}
+   }
   }
   if !stillActive{results[i].Error="采样期间进程退出或已不再被监听器观察到";continue}
   last,err:=perfmeasure.Capture(results[i].ProcessID)
