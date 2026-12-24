@@ -12,12 +12,13 @@ func TestLoggerWritesOneDateNamedFile(t *testing.T) {
 	dir := t.TempDir()
 	logger, err := New(dir, 30)
 	if err != nil { t.Fatal(err) }
+	logger.Debug("debug detail", "module", "test", "value", 42)
 	logger.Info("test event", "module", "test", "value", 42)
 	if err := logger.Close(); err != nil { t.Fatal(err) }
 	name := filePrefix + time.Now().Format(dateLayout) + ".log"
 	data, err := os.ReadFile(filepath.Join(dir, name))
 	if err != nil { t.Fatalf("read daily log: %v", err) }
-	if !strings.Contains(string(data), "test event") || !strings.Contains(string(data), "module=test") {
+	if !strings.Contains(string(data), "debug detail") || !strings.Contains(string(data), "test event") || !strings.Contains(string(data), "module=test") {
 		t.Fatalf("unexpected log contents: %s", data)
 	}
 	entries, err := os.ReadDir(dir)

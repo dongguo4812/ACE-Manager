@@ -50,7 +50,7 @@ ACE Manager/
 
 Development builds record DEBUG-level details; production builds default to INFO. The log retention period is configurable in the application. The default is 30 days; setting it to 0 keeps logs indefinitely. Old logs are cleaned when the application starts and when the retention setting changes.
 
-Each record includes a timestamp, severity, and structured fields such as the module and event name. Sensitive credentials and tokens must not be written to logs.
+Development builds record DEBUG-level details and mirror logs to the development console. Production builds default to INFO and write to the log file without requiring a console. Each record includes a timestamp, severity, and structured fields such as the module and event name. Sensitive credentials and tokens must not be written to logs.
 
 ## Current implementation boundary
 
