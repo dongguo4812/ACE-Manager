@@ -17,7 +17,7 @@ tasks:
   dev:
     summary: 以管理员权限启动 Wails 桌面开发环境，不执行环境检测
     cmds:
-      - powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "Start-Process -FilePath (Get-Command task.exe -ErrorAction Stop).Source -ArgumentList 'dev:run' -WorkingDirectory (Get-Location).Path -Verb RunAs -Wait"
+      - powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "Start-Process -FilePath (Get-Command task.exe -ErrorAction Stop).Source -ArgumentList 'dev:run' -WorkingDirectory (Get-Location).Path -Verb RunAs -WindowStyle Hidden -Wait"
 
   dev:run:
     summary: 在已提升权限的进程中启动 Wails 桌面开发环境
