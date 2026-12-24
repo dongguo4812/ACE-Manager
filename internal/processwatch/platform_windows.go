@@ -21,6 +21,7 @@ const noWindow = 0x08000000
 
 const watcherScript = `
 $ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
 $startId = 'ACEManager.ProcessStart'
 $stopId = 'ACEManager.ProcessStop'
 $cache = @{}
@@ -46,8 +47,8 @@ try {
             $proc = Get-CimInstance Win32_Process -Filter ('ProcessId = ' + $pidValue) -ErrorAction Stop
             if ($proc.ExecutablePath) { $path = [string]$proc.ExecutablePath }
           } catch {}
-          if ($path) { $cache[$pidValue] = @{ Path = $path; ParentPID = [uint32]$data.ParentProcessID } }
-        } elseif ($cache.ContainsKey($pidValue)) {
+          $cache[$pidValue] = @{ Path = $path; ParentPID = [uint32]$data.ParentProcessID; ProcessName = $name }
+        } elseif ($cache.ContainsKey($pidValue) -and $cache[$pidValue].ProcessName -eq $name) {
           $cached = $cache[$pidValue]
           $path = [string]$cached.Path
           $parentPid = [uint32]$cached.ParentPID
