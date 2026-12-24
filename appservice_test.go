@@ -89,3 +89,16 @@ func TestManualVerificationPersistsUntilFileChanges(t *testing.T) {
  if err:=service.compareAndPersistInstances(&items);err!=nil{t.Fatalf("persist modified instance: %v",err)}
  if items[0].ManuallyVerified || items[0].VerifiedAt!="" {t.Fatalf("verification should be cleared after content changes: %+v",items[0])}
 }
+
+func TestManualVerificationRejectsStaleFileHash(t *testing.T) {
+ service,cleanup:=newPersistenceTestService(t)
+ defer cleanup()
+ path:=filepath.Join(t.TempDir(),"SGuard64.exe")
+ original:=[]byte("original fixture")
+ if err:=os.WriteFile(path,original,0600);err!=nil{t.Fatalf("write fixture: %v",err)}
+ digest:=sha256.Sum256(original)
+ items:=[]ace.Instance{{Path:path,SHA256:hex.EncodeToString(digest[:])}}
+ if err:=service.compareAndPersistInstances(&items);err!=nil{t.Fatalf("persist snapshot: %v",err)}
+ if err:=os.WriteFile(path,[]byte("replaced fixture"),0600);err!=nil{t.Fatalf("replace fixture: %v",err)}
+ if err:=service.SetACEInstanceVerification(path,true);err==nil{t.Fatal("expected stale file hash to be rejected")}
+}
