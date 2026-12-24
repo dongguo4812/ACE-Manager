@@ -34,6 +34,9 @@ type Delta struct {
 
 func Capture(pid uint32)(Sample,error){return capturePlatform(pid)}
 
+// CaptureElevated uses process-query access available to the administrator helper.
+func CaptureElevated(pid uint32)(Sample,error){return captureElevatedPlatform(pid)}
+
 func ioError(before,after Sample)string{if !after.IOAvailable{return after.IOError};if !before.IOAvailable{return before.IOError};return ""}
 func ioRate(after,before uint64,seconds float64,available bool)float64{if !available{return 0};return float64(after-before)/seconds}
 
