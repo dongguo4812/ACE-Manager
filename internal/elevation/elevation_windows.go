@@ -37,6 +37,7 @@ type response struct {
 	Error  string               `json:"error,omitempty"`
 	Events []processwatch.Event `json:"events,omitempty"`
 	Priority *perfmeasure.PriorityState `json:"priority,omitempty"`
+	Sample *perfmeasure.Sample `json:"sample,omitempty"`
 }
 
 type connection struct {
@@ -209,6 +210,11 @@ func serveHelper(conn net.Conn) error {
 				monitor.Stop()
 				monitor = nil
 			}
+		case "performance_capture":
+			if req.PID == 0 { res.OK=false; res.Error="进程 PID 无效"; break }
+			if err:=enableDebugPrivilege(); err!=nil { res.OK=false; res.Error=err.Error(); break }
+			sample, sampleErr:=perfmeasure.CaptureElevated(req.PID)
+			if sampleErr!=nil { res.OK=false; res.Error=sampleErr.Error() } else { res.Sample=&sample }
 		case "priority_read":
 			if req.PID == 0 {
 				res.OK = false
@@ -446,6 +452,15 @@ func invokeWithoutRetry(req request) error {
 	}
 	_, err := c.call(req)
 	return err
+}
+
+// CapturePerformance 通过当前管理员 Helper 采集受保护进程的性能计数器。
+func CapturePerformance(pid uint32) (perfmeasure.Sample, error) {
+	res, err := invoke(request{Command: "performance_capture", PID: pid})
+	if err != nil { return perfmeasure.Sample{}, err }
+	if !res.OK { return perfmeasure.Sample{}, errors.New(res.Error) }
+	if res.Sample == nil { return perfmeasure.Sample{}, fmt.Errorf("管理员辅助进程未返回性能样本") }
+	return *res.Sample, nil
 }
 
 // ReadPriority 通过管理员辅助进程读取目标进程身份和优先级。
