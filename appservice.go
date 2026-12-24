@@ -260,7 +260,7 @@ func(s *AppService)MeasureACEPerformance()([]PerformanceMeasurement,error){
  before:=map[uint32]perfmeasure.Sample{}
  for _,event:=range targets{
   result:=PerformanceMeasurement{ProcessName:event.ProcessName,ProcessID:event.ProcessID,ExecutablePath:event.ExecutablePath}
-  sample,err:=perfmeasure.Capture(event.ProcessID)
+  sample,err:=elevation.CapturePerformance(event.ProcessID)
   if err!=nil{
    result.Error=err.Error()
    // 只有系统进程快照确认 PID/映像名已不存在时才清理；访问被拒绝不代表进程退出。
@@ -341,7 +341,10 @@ func(s *AppService)ApplyACEProcessPriority(pid uint32)error{
  defer s.priorityMu.Unlock()
  state,err:=elevation.ReadPriority(pid)
  if err!=nil{return err}
- if record,ok:=s.priorityRestore[pid];ok&&record.CreationTime100ns==state.CreationTime100ns{return fmt.Errorf("该进程已由 ACE Manager 调整过优先级")}
+ if record,ok:=s.priorityRestore[pid];ok&&record.CreationTime100ns==state.CreationTime100ns {
+  if state.PriorityClass==record.AppliedPriority { s.logger.Info("ACE 进程已处于工具设置的目标优先级，无需重复调整","pid",pid); return nil }
+  return fmt.Errorf("该进程已有 ACE Manager 优先级调整记录，请先恢复原优先级")
+ }
  if state.ExecutablePath==""||!strings.EqualFold(filepath.Clean(state.ExecutablePath),filepath.Clean(target.ExecutablePath)){return fmt.Errorf("进程实际映像路径与已核验实例不一致，拒绝调整")}
  if state.PriorityClass==perfmeasure.PriorityIdle{return fmt.Errorf("进程已经处于低优先级（低），无需重复调整")}
  if state.PriorityClass!=perfmeasure.PriorityNormal&&state.PriorityClass!=perfmeasure.PriorityAboveNormal&&state.PriorityClass!=perfmeasure.PriorityBelowNormal{return fmt.Errorf("当前进程优先级不属于正常、高于正常或低于正常等级，为避免改变特殊优先级，拒绝自动调整")}
