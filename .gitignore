@@ -5,5 +5,7 @@
 /frontend/dist/*
 !/frontend/dist/.gitkeep
 /frontend/bindings/
-/frontend/package-lock.json
 *.syso
+
+# 项目级开发工具链与依赖缓存
+/.tools/
