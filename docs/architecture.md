@@ -6,15 +6,15 @@ Milestone 1 is an observation-only Windows prototype. It measures which Riot pro
 
 ## Components
 
-- Process monitor: runtime WMI Win32_ProcessStartTrace subscriptions for RiotClientServices.exe and LeagueClient.exe. These are not permanent WMI subscriptions.
+- Process monitor: runtime WMI Win32_ProcessStartTrace subscriptions for RiotClientServices.exe and LeagueClient.exe as candidate triggers, plus SGuard64.exe and SGuardSvc64.exe as reference events. These are not permanent WMI subscriptions.
 - ACE discovery: bounded-depth scan of common game/software roots; user-managed roots will follow.
-- Instance inspection: PE header, SHA-256, file version and Authenticode status. A valid signature alone does not prove that an instance is active or compatible.
+- Instance inspection: PE header, SHA-256, file version and Authenticode metadata. A valid signature alone does not prove that an instance is active or compatible.
 - State engine (planned): correlate Riot/LCU/game lifecycle with the actual ACE process image path and service state.
 - Optimizer (planned): reversible, opt-in CPU/I/O scheduling controls. No killing, suspending, service disabling, driver changes, or anti-cheat bypass.
 
 ## Trigger evaluation
 
-Collect timestamps and executable paths for both event types across several clean launch/exit cycles. Do not select a trigger from one run. The eventual trigger should be the earliest event consistently observed before ACE initialization, while avoiding false positives from Riot Client background activity.
+Collect UTC timestamps and executable paths for all four process types across several clean launch/exit cycles. RiotClientServices.exe and LeagueClient.exe are candidates; SGuard64.exe and SGuardSvc64.exe establish the observed ACE startup boundary. Do not select a trigger from one run. The eventual trigger should be the earliest Riot event consistently observed before ACE initialization, while avoiding false positives from Riot Client background activity.
 
 ## Planned structure
 
