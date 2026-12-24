@@ -67,7 +67,7 @@ type signatureEvidence struct {
 func DefaultScanRoots() []string {
 	if runtime.GOOS != "windows" { return nil }
 	var roots []string
-	for _, drive := range []string{"C:", "D:", "E:", "F:"} {
+	for _, drive := range windowsDriveRoots() {
 		for _, rel := range []string{"\\Riot Games", "\\Games", "\\Game", "\\Tencent", "\\WeGameApps", "\\Program Files", "\\Program Files (x86)"} {
 			p := drive + rel
 			if st, err := os.Stat(p); err == nil && st.IsDir() { roots = append(roots, p) }
