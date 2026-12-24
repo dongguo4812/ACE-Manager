@@ -384,6 +384,12 @@ func SetPriorityClass(pid uint32, creationTime100ns uint64, priorityClass uint32
 	return nil
 }
 
+func IsConnected() bool {
+	shared.mu.Lock()
+	defer shared.mu.Unlock()
+	return shared.c != nil
+}
+
 // Close 在主程序退出时关闭管理员辅助进程。
 func Close() {
 	_ = invokeWithoutRetry(request{Command: "shutdown"})
