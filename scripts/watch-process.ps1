@@ -10,9 +10,25 @@ try {
  foreach ($target in $targets) {
   $id = "ACEManager-" + [guid]::NewGuid().ToString('N')
   $query = "SELECT * FROM Win32_ProcessStartTrace WHERE ProcessName = '$($target.Name)'"
-  Register-WmiEvent -Query $query -SourceIdentifier $id -MessageData $target.Role | Out-Null
+  Register-WmiEvent -Query $query -SourceIdentifier $id | Out-Null
   $sourceIds += $id
  }
+
+ # Emit a baseline snapshot so an already-running ACE process is not mistaken
+ # for a missing process-start event.
+ $names = @($targets | ForEach-Object { $_.Name })
+ Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
+  Where-Object { $names -contains $_.Name } |
+  ForEach-Object {
+   $role = 'candidate'
+   if ($_.Name -in @('SGuard64.exe','SGuardSvc64.exe')) { $role = 'ace-reference' }
+   [pscustomobject]@{
+    eventType='baseline'; role=$role; processName=$_.Name; processId=[uint32]$_.ProcessId
+    parentProcessId=[uint32]$_.ParentProcessId; sessionId=0
+    executablePath=$_.ExecutablePath; observedAt=[DateTime]::UtcNow.ToString('o')
+   } | ConvertTo-Json -Compress
+  }
+
  while ($true) {
   $event = Wait-Event -Timeout 1
   if ($null -eq $event) { continue }
@@ -30,7 +46,11 @@ try {
    }
    $role = 'candidate'
    if ($name -in @('SGuard64.exe','SGuardSvc64.exe')) { $role = 'ace-reference' }
-   [pscustomobject]@{processName=$name; processId=$processId; parentProcessId=$parent; sessionId=$session; executablePath=$path; role=$role; observedAt=[DateTime]::UtcNow.ToString('o')} | ConvertTo-Json -Compress
+   [pscustomobject]@{
+    eventType='start'; role=$role; processName=$name; processId=$processId
+    parentProcessId=$parent; sessionId=$session; executablePath=$path
+    observedAt=[DateTime]::UtcNow.ToString('o')
+   } | ConvertTo-Json -Compress
   } finally {
    Remove-Event -EventIdentifier $event.EventIdentifier -ErrorAction SilentlyContinue
   }
