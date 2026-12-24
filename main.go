@@ -45,6 +45,8 @@ func main() {
 		Title: "ACE Manager", Width: 1180, Height: 760,
 		BackgroundColour: application.NewRGB(15, 20, 30), URL: "/",
 	})
-	if err := app.Run(); err != nil { logger.Error("application stopped with error", "error", err); return }
+	runErr := app.Run()
+	service.Close()
+	if runErr != nil { logger.Error("application stopped with error", "error", runErr); return }
 	logger.Info("application stopped")
 }
