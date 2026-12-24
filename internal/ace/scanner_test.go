@@ -8,7 +8,7 @@ func minimalPE() []byte {
 	data := make([]byte, 128)
 	copy(data[:2], "MZ")
 	binary.LittleEndian.PutUint32(data[0x3c:0x40], 64)
-	copy(data[64:68], "PE\\x00\\x00")
+	copy(data[64:68], []byte{'P', 'E', 0, 0})
 	return data
 }
 
