@@ -12,8 +12,6 @@ import (
 	"fmt"
 	"net"
 	"os"
-	"os/exec"
-	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -303,16 +301,17 @@ func (c *connection) call(req request) (response, error) {
 	if err := c.dec.Decode(&res); err != nil {
 		return response{}, err
 	}
-	if !res.OK {
-		return res, errors.New(res.Error)
-	}
 	return res, nil
 }
 
 // StartProcessMonitor 通过同一个管理员辅助进程启动 WMI 监听，并轮询转发事件。
 func StartProcessMonitor(ctx context.Context, onEvent func(processwatch.Event), onError func(error)) (func(), error) {
-	if _, err := invoke(request{Command: "monitor_start"}); err != nil {
+	res, err := invoke(request{Command: "monitor_start"})
+	if err != nil {
 		return nil, fmt.Errorf("启动管理员 WMI 监听失败: %w", err)
+	}
+	if !res.OK {
+		return nil, fmt.Errorf("启动管理员 WMI 监听失败: %s", res.Error)
 	}
 	done := make(chan struct{})
 	stopOnce := sync.Once{}
@@ -355,7 +354,11 @@ func pollHelper() (response, error) {
 	if c == nil {
 		return response{}, fmt.Errorf("管理员辅助进程未连接")
 	}
-	return c.call(request{Command: "monitor_poll"})
+	res, err := c.call(request{Command: "monitor_poll"})
+	if err == nil && !res.OK {
+		err = errors.New(res.Error)
+	}
+	return res, err
 }
 
 func invokeWithoutRetry(req request) error {
@@ -371,8 +374,14 @@ func invokeWithoutRetry(req request) error {
 
 // SetPriorityClass 将优先级修改请求发送给当前会话复用的管理员辅助进程。
 func SetPriorityClass(pid uint32, creationTime100ns uint64, priorityClass uint32) error {
-	_, err := invoke(request{Command: "priority_set", PID: pid, CreationTime: creationTime100ns, PriorityClass: priorityClass})
-	return err
+	res, err := invoke(request{Command: "priority_set", PID: pid, CreationTime: creationTime100ns, PriorityClass: priorityClass})
+	if err != nil {
+		return err
+	}
+	if !res.OK {
+		return errors.New(res.Error)
+	}
+	return nil
 }
 
 // Close 在主程序退出时关闭管理员辅助进程。
@@ -386,6 +395,3 @@ func Close() {
 	shared.mu.Unlock()
 }
 
-// Keep strconv imported to reject malformed helper PID parameters consistently.
-var _ = strconv.ParseUint
-var _ = exec.Command
