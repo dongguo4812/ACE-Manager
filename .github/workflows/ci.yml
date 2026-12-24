@@ -36,6 +36,8 @@ jobs:
       - name: Install frontend dependencies
         working-directory: frontend
         run: npm install
+      - name: Resolve Go dependencies
+        run: go mod tidy
       - name: Generate bindings
         run: wails3 generate bindings -ts
       - name: Build frontend
