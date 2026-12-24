@@ -24,7 +24,7 @@ $ErrorActionPreference = 'Stop'
 $startId = 'ACEManager.ProcessStart'
 $stopId = 'ACEManager.ProcessStop'
 $cache = @{}
-$stopFile = $args[0]
+$stopFile = $env:ACE_MANAGER_STOP_FILE
 Register-WmiEvent -Query 'SELECT * FROM Win32_ProcessStartTrace' -SourceIdentifier $startId | Out-Null
 Register-WmiEvent -Query 'SELECT * FROM Win32_ProcessStopTrace' -SourceIdentifier $stopId | Out-Null
 [pscustomobject]@{ type = 'ready'; processName = 'ACE-WMI'; processId = [uint32]$PID; parentProcessId = [uint32]0; executablePath = ''; timestamp = [DateTime]::UtcNow.ToString('o') } | ConvertTo-Json -Compress | ForEach-Object { [Console]::Out.WriteLine($_) }
