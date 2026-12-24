@@ -35,6 +35,8 @@ type Instance struct {
 	SignatureDetail string `json:"signatureDetail"`
 	Change string `json:"change,omitempty"`
 	PreviousSHA256 string `json:"previousSha256,omitempty"`
+	ManuallyVerified bool `json:"manuallyVerified"`
+	VerifiedAt string `json:"verifiedAt,omitempty"`
 }
 
 type ScanIssue struct {
