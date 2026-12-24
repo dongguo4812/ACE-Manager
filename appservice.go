@@ -1,5 +1,5 @@
 package main
-import("context";"crypto/rand";"encoding/hex";"encoding/json";"errors";"fmt";"os";"path/filepath";"strings";"sync";"time";"github.com/dongguo4812/ACE-Manager/internal/ace";"github.com/dongguo4812/ACE-Manager/internal/logging";"github.com/dongguo4812/ACE-Manager/internal/processwatch")
+import("context";"crypto/rand";"crypto/sha256";"encoding/hex";"encoding/json";"errors";"fmt";"io";"os";"path/filepath";"strings";"sync";"time";"github.com/dongguo4812/ACE-Manager/internal/ace";"github.com/dongguo4812/ACE-Manager/internal/logging";"github.com/dongguo4812/ACE-Manager/internal/processwatch")
 type LogSettings struct{RetentionDays int `json:"retentionDays"`;LogDirectory string `json:"logDirectory"`}
 type appSettings struct{LogRetentionDays int `json:"logRetentionDays"`}
 type ACEScanStatus struct{ID string `json:"id"`;State string `json:"state"`;CurrentPath string `json:"currentPath"`;ScannedDirectories int `json:"scannedDirectories"`;FoundCandidates int `json:"foundCandidates"`;Instances []ace.Instance `json:"instances"`;Issues []ace.ScanIssue `json:"issues"`;Error string `json:"error"`}
@@ -128,8 +128,24 @@ func(s *AppService)SetACEInstanceVerification(path string,verified bool)error{
  found:=false
  for i:=range items{
   if strings.EqualFold(filepath.Clean(items[i].Path),filepath.Clean(path)){
+   if verified {
+    file,openErr:=os.Open(items[i].Path)
+    if openErr!=nil{return fmt.Errorf("打开实例文件以核对当前哈希失败: %w",openErr)}
+    before,statErr:=file.Stat()
+    if statErr!=nil{_ = file.Close();return fmt.Errorf("读取实例文件属性失败: %w",statErr)}
+    if !before.Mode().IsRegular(){_ = file.Close();return fmt.Errorf("实例路径不再指向普通文件")}
+    hash:=sha256.New()
+    if _,copyErr:=io.Copy(hash,file);copyErr!=nil{_ = file.Close();return fmt.Errorf("重新计算实例 SHA-256 失败: %w",copyErr)}
+    after,afterErr:=file.Stat()
+    _ = file.Close()
+    if afterErr!=nil{return fmt.Errorf("复查实例文件属性失败: %w",afterErr)}
+    current,currentErr:=os.Stat(items[i].Path)
+    if currentErr!=nil{return fmt.Errorf("复查实例路径失败: %w",currentErr)}
+    if !os.SameFile(before,current)||before.Size()!=after.Size()||!before.ModTime().Equal(after.ModTime()){return fmt.Errorf("人工核验期间实例文件发生变化，请重新扫描")}
+    if hex.EncodeToString(hash.Sum(nil))!=items[i].SHA256{return fmt.Errorf("实例文件 SHA-256 已变化，请重新扫描后再核验")}
+    items[i].VerifiedAt=time.Now().UTC().Format(time.RFC3339Nano)
+   } else { items[i].VerifiedAt="" }
    items[i].ManuallyVerified=verified
-   if verified{items[i].VerifiedAt=time.Now().UTC().Format(time.RFC3339Nano)}else{items[i].VerifiedAt=""}
    found=true
    break
   }
