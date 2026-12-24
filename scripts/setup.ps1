@@ -1,6 +1,6 @@
 ﻿[CmdletBinding()]
 param(
-    [ValidateSet("Setup", "Doctor", "Build", "Test")]
+    [ValidateSet("Setup", "Build", "Test")]
     [string]$Mode = "Setup"
 )
 
@@ -120,15 +120,6 @@ try {
         exit 0
     }
 
-    if ($Mode -eq "Doctor") {
-        Write-Step "Go $GoVersionText；Node.js v$NodeVersionText；npm $NpmVersionText"
-        if (-not (Test-Path (Join-Path $Root "go.sum"))) { throw "go.sum 不存在；请运行 task setup 生成并锁定 Go 依赖。" }
-        if (-not (Test-Path (Join-Path $Root "frontend\package-lock.json"))) { throw "前端 package-lock.json 不存在；请运行 task setup 生成依赖锁文件。" }
-        Invoke-Checked $GoExe @("mod", "verify")
-        Invoke-Checked $NpmCmd @("ls", "--depth=0") (Join-Path $Root "frontend")
-        Write-Step "环境检查通过。"
-        exit 0
-    }
 
     Write-Step "整理并下载 Go 模块依赖..."
     $PreviousGoProxy = $env:GOPROXY
