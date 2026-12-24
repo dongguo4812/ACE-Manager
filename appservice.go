@@ -181,7 +181,7 @@ type PerformanceMeasurement struct{
  Error string `json:"error"`
 }
 
-// MeasureACEPerformance 只读采集 ACE 进程 CPU 时间与磁盘 I/O 计数器，不修改进程优先级或亲和性。
+// MeasureACEPerformance 只读采集 ACE 进程 CPU 时间与进程级 I/O 计数器，不修改进程优先级或亲和性。
 func(s *AppService)MeasureACEPerformance()([]PerformanceMeasurement,error){
  s.monitorMu.RLock()
  if s.monitorStatus.State!="running"{s.monitorMu.RUnlock();return nil,fmt.Errorf("请先启动进程监控，再采集 ACE 性能基线")}
