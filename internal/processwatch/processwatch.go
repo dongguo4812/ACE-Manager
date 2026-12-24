@@ -13,6 +13,8 @@ type Event struct {
 	ProcessName string `json:"processName"`
 	ProcessID uint32 `json:"processId"`
 	ParentProcessID uint32 `json:"parentProcessId"`
+	ParentProcessName string `json:"parentProcessName"`
+	ParentExecutablePath string `json:"parentExecutablePath"`
 	ExecutablePath string `json:"executablePath"`
 	Timestamp string `json:"timestamp"`
 }
