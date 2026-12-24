@@ -294,7 +294,7 @@ func(s *AppService)MeasureACEPerformance()([]PerformanceMeasurement,error){
    }
   }
   if !stillActive{results[i].Error="采样期间进程退出或已不再被监听器观察到";continue}
-  last,err:=perfmeasure.Capture(results[i].ProcessID)
+  last,err:=elevation.CapturePerformance(results[i].ProcessID)
   if err!=nil{results[i].Error=err.Error();continue}
   delta,err:=perfmeasure.Compare(first,last)
   if err!=nil{results[i].Error=err.Error();continue}
