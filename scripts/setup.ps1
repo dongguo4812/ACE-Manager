@@ -92,6 +92,41 @@ try {
     $env:PATH = $BinRoot + ";" + $env:PATH
     $env:GOBIN = $BinRoot
 
+    # 日常开发/测试/构建只解析一次工具链；依赖由对应 Task 任务按锁文件管理。
+    # 不在每次 task dev 时重复 tidy、verify、npm ls 或重新生成绑定。
+    if ($Mode -eq "Dev") {
+        Write-Step "启动 Wails 开发环境（依赖与绑定由开发任务按需处理）..."
+        $Port = if ($env:WAILS_VITE_PORT) { $env:WAILS_VITE_PORT } else { "8770" }
+        Invoke-Checked $GoExe @("run", "github.com/wailsapp/wails/v3/cmd/wails3@v$($Manifest.recommendedVersions.wails)", "dev", "-config", "./build/config.yml", "-port", $Port)
+        exit 0
+    }
+
+    if ($Mode -eq "Build") {
+        $TaskCommand = Get-Command "task.exe" -ErrorAction SilentlyContinue
+        if (-not $TaskCommand) { $TaskCommand = Get-Command "task" -ErrorAction SilentlyContinue }
+        if ($TaskCommand) {
+            $script:TaskExe = $TaskCommand.Source
+            Write-Step "复用系统 Task：$TaskExe"
+        }
+        else {
+            $script:TaskExe = Join-Path $BinRoot "task.exe"
+            if (-not (Test-Path $TaskExe)) {
+                Write-Step "系统未安装 Task，仅在项目 .tools\\bin 安装 Task。 "
+                Invoke-Checked $GoExe @("install", "github.com/go-task/task/v3/cmd/task@v$($Manifest.recommendedVersions.task)")
+            }
+        }
+        Write-Step "由 Windows 构建任务按需准备依赖并构建..."
+        Invoke-Checked $TaskExe @("windows:build")
+        exit 0
+    }
+
+    if ($Mode -eq "Test") {
+        Write-Step "运行 Go 自动化测试（不执行重复依赖整理与校验）..."
+        $env:CGO_ENABLED = "0"
+        Invoke-Checked $GoExe @("test", "./...")
+        exit 0
+    }
+
     if ($Mode -eq "Doctor") {
         Write-Step "Go $GoVersionText；Node.js v$NodeVersionText；npm $NpmVersionText"
         if (-not (Test-Path (Join-Path $Root "go.sum"))) { throw "go.sum 不存在；请运行 task setup 生成并锁定 Go 依赖。" }
