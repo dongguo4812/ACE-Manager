@@ -193,6 +193,10 @@ func readWindowsEvidence(path string) (signatureEvidence, error) {
 		if errors.As(err, &exitErr) { return signatureEvidence{}, fmt.Errorf("PowerShell 退出码 %d: %s", exitErr.ExitCode(), strings.TrimSpace(string(exitErr.Stderr))) }
 		return signatureEvidence{}, err
 	}
+	return decodeWindowsEvidence(output)
+}
+
+func decodeWindowsEvidence(output []byte) (signatureEvidence, error) {
 	decoded, err := base64.StdEncoding.DecodeString(strings.TrimSpace(string(output)))
 	if err != nil { return signatureEvidence{}, fmt.Errorf("解码 Windows 证据失败: %w", err) }
 	var evidence signatureEvidence
