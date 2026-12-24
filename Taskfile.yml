@@ -1,0 +1,22 @@
+version: '3'
+
+tasks:
+  dev:
+    desc: Start ACE Manager process monitoring
+    cmds:
+      - go run ./cmd/ace-manager --watch
+
+  scan:
+    desc: Scan common directories for ACE candidates
+    cmds:
+      - go run ./cmd/ace-manager --scan
+
+  test:
+    desc: Run all Go tests
+    cmds:
+      - go test ./...
+
+  build:
+    desc: Build the ACE Manager CLI
+    cmds:
+      - go build -o bin/ace-manager.exe ./cmd/ace-manager
