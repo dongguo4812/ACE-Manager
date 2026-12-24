@@ -18,7 +18,7 @@ func newPersistenceTestService(t *testing.T) (*AppService, func()) {
 	root := t.TempDir()
 	logger, err := logging.New(filepath.Join(root, "logs"), 30)
 	if err != nil { t.Fatalf("create logger: %v", err) }
-	service := &AppService{logger: logger, instanceStorePath: filepath.Join(root, "ace-instances.json")}
+	service := &AppService{logger: logger, instanceStorePath: filepath.Join(root, "ace-instances.json"), priorityRestorePath: filepath.Join(root, "priority-restore.json"), priorityRestore: map[uint32]priorityRestoreRecord{}}
 	return service, func() { _ = logger.Close() }
 }
 
