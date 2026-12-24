@@ -182,6 +182,8 @@ type PerformanceMeasurement struct{
  AffinityMask uint64 `json:"affinityMask"`
  SystemAffinityMask uint64 `json:"systemAffinityMask"`
  AffinityAvailable bool `json:"affinityAvailable"`
+ PriorityClass uint32 `json:"priorityClass"`
+ PriorityError string `json:"priorityError"`
  MeasuredAt string `json:"measuredAt"`
  Error string `json:"error"`
 }
@@ -204,7 +206,13 @@ func(s *AppService)MeasureACEPerformance()([]PerformanceMeasurement,error){
  for _,event:=range targets{
   result:=PerformanceMeasurement{ProcessName:event.ProcessName,ProcessID:event.ProcessID,ExecutablePath:event.ExecutablePath}
   sample,err:=perfmeasure.Capture(event.ProcessID)
-  if err!=nil{result.Error=err.Error()}else{before[event.ProcessID]=sample}
+  if err!=nil{result.Error=err.Error()}else{
+   before[event.ProcessID]=sample
+   priorityState,priorityErr:=elevation.ReadPriority(event.ProcessID)
+   if priorityErr!=nil{result.PriorityError=priorityErr.Error()
+   }else if priorityState.CreationTime100ns!=sample.CreationTime100ns{result.PriorityError="读取优先级时进程身份发生变化，已忽略该结果"
+   }else{result.PriorityClass=priorityState.PriorityClass}
+  }
   results=append(results,result)
  }
  if len(before)==0{return results,nil}
@@ -253,7 +261,7 @@ func(s *AppService)persistPriorityRecordsLocked()error{
  return nil
 }
 
-// ApplyACEProcessPriority 仅对监控中确认的 ACE 进程应用低于正常的优先级，并先持久化原值以便恢复。
+// ApplyACEProcessPriority 仅对监控中确认的 ACE 进程应用低（IDLE）优先级，并先持久化原值以便恢复。
 func(s *AppService)ApplyACEProcessPriority(pid uint32)error{
  s.monitorMu.RLock()
  allowed:=s.monitorStatus.State=="running"
@@ -270,9 +278,9 @@ func(s *AppService)ApplyACEProcessPriority(pid uint32)error{
  if err!=nil{return err}
  if record,ok:=s.priorityRestore[pid];ok&&record.CreationTime100ns==state.CreationTime100ns{return fmt.Errorf("该进程已由 ACE Manager 调整过优先级")}
  if state.ExecutablePath==""||!strings.EqualFold(filepath.Clean(state.ExecutablePath),filepath.Clean(target.ExecutablePath)){return fmt.Errorf("进程实际映像路径与已核验实例不一致，拒绝调整")}
- if state.PriorityClass==perfmeasure.PriorityBelowNormal{return fmt.Errorf("进程已经处于低于正常优先级，无需重复调整")}
- if state.PriorityClass!=perfmeasure.PriorityNormal&&state.PriorityClass!=perfmeasure.PriorityAboveNormal{return fmt.Errorf("当前进程优先级不是正常或高于正常等级，为避免改变特殊优先级，拒绝自动调整")}
- record:=priorityRestoreRecord{PID:pid,ProcessName:target.ProcessName,ExecutablePath:target.ExecutablePath,CreationTime100ns:state.CreationTime100ns,OriginalPriority:state.PriorityClass,AppliedPriority:perfmeasure.PriorityBelowNormal,AppliedAt:time.Now().UTC().Format(time.RFC3339Nano)}
+ if state.PriorityClass==perfmeasure.PriorityIdle{return fmt.Errorf("进程已经处于低优先级（低），无需重复调整")}
+ if state.PriorityClass!=perfmeasure.PriorityNormal&&state.PriorityClass!=perfmeasure.PriorityAboveNormal&&state.PriorityClass!=perfmeasure.PriorityBelowNormal{return fmt.Errorf("当前进程优先级不属于正常、高于正常或低于正常等级，为避免改变特殊优先级，拒绝自动调整")}
+ record:=priorityRestoreRecord{PID:pid,ProcessName:target.ProcessName,ExecutablePath:target.ExecutablePath,CreationTime100ns:state.CreationTime100ns,OriginalPriority:state.PriorityClass,AppliedPriority:perfmeasure.PriorityIdle,AppliedAt:time.Now().UTC().Format(time.RFC3339Nano)}
  s.priorityRestore[pid]=record
  if err=s.persistPriorityRecordsLocked();err!=nil{delete(s.priorityRestore,pid);return err}
  if err=elevation.SetPriorityClass(pid,state.CreationTime100ns,record.AppliedPriority);err!=nil{delete(s.priorityRestore,pid);_ = s.persistPriorityRecordsLocked();return err}
