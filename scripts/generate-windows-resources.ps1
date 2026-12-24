@@ -50,8 +50,7 @@ if (-not $NeedsGeneration) {
 Write-Host "[ACE Manager] Icon or manifest changed; regenerating ICO and syso..."
 Push-Location $BuildRoot
 try {
-    New-Item -ItemType Directory -Force -Path "darwin" | Out-Null
-    Invoke-Go @("run", "github.com/wailsapp/wails/v3/cmd/wails3@v3.2.0", "generate", "icons", "-input", "appicon.png", "-windowsfilename", "windows/icon.ico", "-macfilename=darwin/icons.icns")
+    Invoke-Go @("run", "github.com/wailsapp/wails/v3/cmd/wails3@v3.2.0", "generate", "icons", "-input", "appicon.png", "-windowsfilename", "windows/icon.ico")
     Invoke-Go @("run", "github.com/wailsapp/wails/v3/cmd/wails3@v3.2.0", "generate", "syso", "-arch", "amd64", "-icon", "windows/icon.ico", "-manifest", "windows/wails.exe.manifest", "-out", "../wails_windows_amd64.syso")
 }
 finally { Pop-Location }
