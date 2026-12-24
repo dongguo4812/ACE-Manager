@@ -91,8 +91,6 @@ try {
 
     $env:PATH = $BinRoot + ";" + $env:PATH
     $env:GOBIN = $BinRoot
-    $env:npm_config_cache = Join-Path $ToolsRoot "npm-cache"
-    New-Item -ItemType Directory -Force -Path $env:npm_config_cache | Out-Null
 
     if ($Mode -eq "Doctor") {
         Write-Step "Go $GoVersionText；Node.js v$NodeVersionText；npm $NpmVersionText"
