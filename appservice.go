@@ -1,14 +1,14 @@
 package main
 import("context";"crypto/rand";"crypto/sha256";"encoding/hex";"encoding/json";"errors";"fmt";"io";"os";"path/filepath";"strings";"sync";"time";"github.com/dongguo4812/ACE-Manager/internal/ace";"github.com/dongguo4812/ACE-Manager/internal/elevation";"github.com/dongguo4812/ACE-Manager/internal/logging";"github.com/dongguo4812/ACE-Manager/internal/processwatch";"github.com/dongguo4812/ACE-Manager/internal/perfmeasure")
-type LogSettings struct{RetentionDays int `json:"retentionDays"`;LogDirectory string `json:"logDirectory"`;AutoStartMonitor bool `json:"autoStartMonitor"`}
-type appSettings struct{LogRetentionDays int `json:"logRetentionDays"`;AutoStartMonitor bool `json:"autoStartMonitor"`}
+type LogSettings struct{RetentionDays int `json:"retentionDays"`;LogDirectory string `json:"logDirectory"`;AutoStartMonitor bool `json:"autoStartMonitor"`;LaunchAtLogin bool `json:"launchAtLogin"`}
+type appSettings struct{LogRetentionDays int `json:"logRetentionDays"`;AutoStartMonitor bool `json:"autoStartMonitor"`;LaunchAtLogin bool `json:"launchAtLogin"`}
 type ACEScanStatus struct{ID string `json:"id"`;State string `json:"state"`;CurrentPath string `json:"currentPath"`;ScannedDirectories int `json:"scannedDirectories"`;FoundCandidates int `json:"foundCandidates"`;Instances []ace.Instance `json:"instances"`;Issues []ace.ScanIssue `json:"issues"`;Error string `json:"error"`}
 type scanTask struct{status ACEScanStatus;cancel context.CancelFunc}
 type priorityRestoreRecord struct{PID uint32 `json:"pid"`;ProcessName string `json:"processName"`;ExecutablePath string `json:"executablePath"`;CreationTime100ns uint64 `json:"creationTime100ns"`;OriginalPriority uint32 `json:"originalPriority"`;AppliedPriority uint32 `json:"appliedPriority"`;AppliedAt string `json:"appliedAt"`}
 type ProcessMonitorStatus struct{State string `json:"state"`;StartedAt string `json:"startedAt"`;Events []processwatch.Event `json:"events"`;ActiveProcesses []processwatch.Event `json:"activeProcesses"`;Error string `json:"error"`}
 type AppService struct{mu sync.RWMutex;instanceMu sync.Mutex;monitorMu sync.RWMutex;priorityMu sync.Mutex;logger *logging.Logger;settings appSettings;settingsPath string;instanceStorePath string;priorityRestorePath string;priorityRestore map[uint32]priorityRestoreRecord;scans map[string]*scanTask;processMonitor func();monitorStatus ProcessMonitorStatus}
 func newAppService(logger *logging.Logger,appDir string)(*AppService,error){if e:=os.MkdirAll(appDir,0700);e!=nil{return nil,fmt.Errorf("create application data directory: %w",e)};p:=filepath.Join(appDir,"settings.json");settings:=appSettings{LogRetentionDays:30};data,e:=os.ReadFile(p);switch{case e==nil:if x:=json.Unmarshal(data,&settings);x!=nil{logger.Warn("settings file is invalid; defaults will be used","path",p,"error",x);settings=appSettings{LogRetentionDays:30}};case errors.Is(e,os.ErrNotExist):logger.Info("settings file not found; using defaults","path",p);default:return nil,fmt.Errorf("read application settings: %w",e)};if settings.LogRetentionDays<0||settings.LogRetentionDays>3650{logger.Warn("configured log retention is out of range; resetting to default","value",settings.LogRetentionDays);settings.LogRetentionDays=30};if e:=logger.SetRetentionDays(settings.LogRetentionDays);e!=nil{return nil,fmt.Errorf("apply log retention setting: %w",e)};service:=&AppService{logger:logger,settings:settings,settingsPath:p,instanceStorePath:filepath.Join(appDir,"ace-instances.json"),priorityRestorePath:filepath.Join(appDir,"priority-restore.json"),priorityRestore:map[uint32]priorityRestoreRecord{},scans:map[string]*scanTask{},monitorStatus:ProcessMonitorStatus{State:"stopped",Events:[]processwatch.Event{},ActiveProcesses:[]processwatch.Event{}}};if restoreErr:=service.restorePersistedPriorities();restoreErr!=nil{logger.Warn("恢复上次会话的进程优先级失败","error",restoreErr)};return service,nil}
-func(s *AppService)GetLogSettings()LogSettings{s.mu.RLock();defer s.mu.RUnlock();return LogSettings{RetentionDays:s.settings.LogRetentionDays,LogDirectory:s.logger.LogDir(),AutoStartMonitor:s.settings.AutoStartMonitor}}
+func(s *AppService)GetLogSettings()LogSettings{s.mu.RLock();defer s.mu.RUnlock();return LogSettings{RetentionDays:s.settings.LogRetentionDays,LogDirectory:s.logger.LogDir(),AutoStartMonitor:s.settings.AutoStartMonitor,LaunchAtLogin:s.settings.LaunchAtLogin}}
 func(s *AppService)SetLogRetentionDays(days int)error{if days<0||days>3650{return fmt.Errorf("log retention must be between 0 and 3650 days")};s.mu.Lock();defer s.mu.Unlock();next:=s.settings;next.LogRetentionDays=days;data,e:=json.MarshalIndent(next,"","  ");if e!=nil{return fmt.Errorf("encode application settings: %w",e)};tmp:=s.settingsPath+".tmp";if e=os.WriteFile(tmp,data,0600);e!=nil{return fmt.Errorf("write temporary settings file: %w",e)};if e=os.Rename(tmp,s.settingsPath);e!=nil{_ = os.Remove(tmp);return fmt.Errorf("replace application settings: %w",e)};if e=s.logger.SetRetentionDays(days);e!=nil{s.logger.Error("apply new log retention setting","days",days,"error",e);return fmt.Errorf("apply log retention: %w",e)};s.settings=next;s.logger.Info("log retention setting updated","retention_days",days);return nil}
 
 // SetMonitorAutoStart 保存是否在应用启动时自动开启进程监控。
@@ -24,6 +24,23 @@ func(s *AppService)SetMonitorAutoStart(enabled bool)error{
  if err=os.Rename(tmp,s.settingsPath);err!=nil{_ = os.Remove(tmp);return fmt.Errorf("replace application settings: %w",err)}
  s.settings=next
  s.logger.Info("进程监控自动启动设置已更新","enabled",enabled)
+ return nil
+}
+
+ // SetLaunchAtLogin 配置当前 Windows 用户登录时启动 ACE Manager。
+func(s *AppService)SetLaunchAtLogin(enabled bool)error{
+ s.mu.Lock()
+ defer s.mu.Unlock()
+ if err:=setLaunchAtLogin(enabled);err!=nil{return err}
+ next:=s.settings
+ next.LaunchAtLogin=enabled
+ data,err:=json.MarshalIndent(next,"","  ")
+ if err!=nil{_ = setLaunchAtLogin(s.settings.LaunchAtLogin);return fmt.Errorf("encode application settings: %w",err)}
+ tmp:=s.settingsPath+".tmp"
+ if err=os.WriteFile(tmp,data,0600);err!=nil{_ = setLaunchAtLogin(s.settings.LaunchAtLogin);return fmt.Errorf("write temporary settings file: %w",err)}
+ if err=os.Rename(tmp,s.settingsPath);err!=nil{_ = os.Remove(tmp);_ = setLaunchAtLogin(s.settings.LaunchAtLogin);return fmt.Errorf("replace application settings: %w",err)}
+ s.settings=next
+ s.logger.Info("开机自启动设置已更新","enabled",enabled)
  return nil
 }
 func(s *AppService)StartACEScan(roots []string)(string,error){if len(roots)==0{roots=ace.DefaultScanRoots()};if len(roots)==0{return "",fmt.Errorf("没有可扫描的默认目录，请添加自定义目录")};var b [12]byte;if _,e:=rand.Read(b[:]);e!=nil{return "",fmt.Errorf("生成扫描任务编号失败：%w",e)};id:=hex.EncodeToString(b[:]);ctx,cancel:=context.WithCancel(context.Background());task:=&scanTask{status:ACEScanStatus{ID:id,State:"running",Instances:[]ace.Instance{},Issues:[]ace.ScanIssue{}}};s.mu.Lock();for oldID,oldTask:=range s.scans{if oldTask.status.State!="running"{delete(s.scans,oldID)}};s.scans[id]=task;s.mu.Unlock();s.logger.Info("ACE 实例扫描已开始","scan_id",id,"roots",roots)
