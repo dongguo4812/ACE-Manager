@@ -34,3 +34,8 @@
 .optimizer-content{max-width:1180px}.performance-list{display:grid;gap:12px}.performance-list .instance-card{margin-top:0}
 
 .priority-card{margin-top:16px;padding:0 18px 16px}.priority-process-list{display:grid;gap:8px}.priority-process{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:11px 0;border-top:1px solid #273444}.priority-process>div:first-child{display:grid;gap:5px;min-width:0}.priority-process strong{font-size:11px;color:#dce7f5}.priority-process code{font-size:9px;color:#8fa1b7;overflow-wrap:anywhere}.priority-actions{display:flex;gap:8px;flex-shrink:0}.priority-actions .secondary-button{padding:7px 10px;font-size:10px}
+
+/* Settings toggles */
+.setting-toggle{display:inline-flex;align-items:center;gap:9px;flex-shrink:0;color:#aebed1;font-size:11px;cursor:pointer}
+.setting-toggle input{width:34px;height:18px;margin:0;accent-color:#4d9df0;cursor:pointer}
+.setting-toggle span{min-width:42px}
