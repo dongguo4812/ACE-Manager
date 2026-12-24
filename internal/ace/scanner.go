@@ -1,7 +1,7 @@
 package ace
 import("context";"crypto/sha256";"encoding/hex";"errors";"fmt";"os";"os/exec";"path/filepath";"runtime";"strings")
-type Instance struct{Path string;Version string;SHA256 string;Signature string}
-type ScanIssue struct{Path string;Error string}
+type Instance struct{Path string `json:"path"`;Version string `json:"version"`;SHA256 string `json:"sha256"`;Signature string `json:"signature"`}
+type ScanIssue struct{Path string `json:"path"`;Error string `json:"error"`}
 type ScanProgress struct{CurrentPath string;ScannedDirectories int;FoundCandidates int}
 type ScanResult struct{Instances []Instance;Issues []ScanIssue;Progress ScanProgress}
 func DefaultScanRoots()[]string{if runtime.GOOS!="windows"{return nil};var roots []string;for _,drive:=range []string{"C:","D:","E:","F:"}{for _,rel:=range []string{"\\Riot Games","\\Games","\\Game","\\Tencent","\\WeGameApps","\\Program Files","\\Program Files (x86)"}{p:=drive+rel;if st,e:=os.Stat(p);e==nil&&st.IsDir(){roots=append(roots,p)}}};return roots}
