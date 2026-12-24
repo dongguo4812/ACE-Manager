@@ -437,6 +437,27 @@ func RestorePriorityClass(pid uint32, creationTime100ns uint64, priorityClass ui
 	return nil
 }
 
+// ReadPriorityIfConnected 只读取当前 Helper，不触发新的 UAC 授权，供应用退出清理使用。
+func ReadPriorityIfConnected(pid uint32) (perfmeasure.PriorityState, error) {
+	shared.mu.Lock()
+	conn := shared.c
+	shared.mu.Unlock()
+	if conn == nil {
+		return perfmeasure.PriorityState{}, fmt.Errorf("管理员辅助进程未连接")
+	}
+	res, err := conn.call(request{Command: "priority_read", PID: pid})
+	if err != nil {
+		return perfmeasure.PriorityState{}, err
+	}
+	if !res.OK {
+		return perfmeasure.PriorityState{}, errors.New(res.Error)
+	}
+	if res.Priority == nil {
+		return perfmeasure.PriorityState{}, fmt.Errorf("管理员辅助进程未返回优先级状态")
+	}
+	return *res.Priority, nil
+}
+
 // SetPriorityClass 将优先级修改请求发送给当前会话复用的管理员辅助进程。
 func SetPriorityClass(pid uint32, creationTime100ns uint64, priorityClass uint32) error {
 	res, err := invoke(request{Command: "priority_set", PID: pid, CreationTime: creationTime100ns, PriorityClass: priorityClass})
