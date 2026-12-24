@@ -19,7 +19,7 @@ jobs:
           go-version: "1.27.x"
           cache: true
       - name: Test Go packages
-        run: go test ./internal/...
+        run: go test ./...
 
   windows-desktop-build:
     runs-on: windows-latest
