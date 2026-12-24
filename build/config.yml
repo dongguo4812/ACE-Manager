@@ -32,8 +32,6 @@ dev_mode:
       type: once
     - cmd: go run github.com/wailsapp/wails/v3/cmd/wails3@v3.2.0 task common:dev:frontend
       type: background
-    - cmd: go mod tidy
-      type: blocking
     - cmd: go run github.com/wailsapp/wails/v3/cmd/wails3@v3.2.0 task dev:build
       type: blocking
     - cmd: go run github.com/wailsapp/wails/v3/cmd/wails3@v3.2.0 task run
