@@ -45,8 +45,8 @@ var (
 )
 
 // Prepare 在需要时通过 UAC 启动提升后的同一程序。
-// 未提升的父进程等待管理员实例退出，以便 Wails dev 正确跟踪应用生命周期；
-// 管理员实例不依赖父进程存活，避免父进程被结束时连带关闭桌面应用。
+// 开发模式由提升后的 Wails 宿主直接启动应用；普通启动则按 SGuardTuner 的方式
+// 启动提升实例后立即退出原实例，避免两个桌面进程长期共存。
 func Prepare() (bool, error) {
 	if parentPID := elevatedParentPID(); parentPID != 0 {
 		admin, _, _ := procIsUserAnAdmin.Call()
@@ -116,6 +116,9 @@ func Prepare() (bool, error) {
 		return true, fmt.Errorf("Windows 未返回提升后进程句柄")
 	}
 	defer procCloseHandle.Call(info.hProcess)
+	if devServerURL == "" {
+		return true, nil
+	}
 	wait, _, waitErr := procWaitForSingle.Call(info.hProcess, 0xFFFFFFFF)
 	if wait == waitFailed {
 		return true, fmt.Errorf("等待管理员进程退出失败：%v", waitErr)
