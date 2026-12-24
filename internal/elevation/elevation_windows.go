@@ -14,7 +14,6 @@ import (
 const (
 	seeMaskNoCloseProcess = 0x00000040
 	swShowNormal          = 1
-	waitObject0           = 0
 	waitFailed            = 0xFFFFFFFF
 )
 
@@ -41,13 +40,13 @@ var (
 	kernel32            = syscall.NewLazyDLL("kernel32.dll")
 	procIsUserAnAdmin   = shell32.NewProc("IsUserAnAdmin")
 	procShellExecuteExW = shell32.NewProc("ShellExecuteExW")
-	procOpenProcess     = kernel32.NewProc("OpenProcess")
 	procWaitForSingle   = kernel32.NewProc("WaitForSingleObject")
 	procCloseHandle     = kernel32.NewProc("CloseHandle")
 )
 
 // Prepare 在需要时通过 UAC 启动提升后的同一程序。
-// 未提升的父进程等待子进程，确保 Wails dev 能跟踪其生命周期。
+// 未提升的父进程等待管理员实例退出，以便 Wails dev 正确跟踪应用生命周期；
+// 管理员实例不依赖父进程存活，避免父进程被结束时连带关闭桌面应用。
 func Prepare() (bool, error) {
 	if parentPID := elevatedParentPID(); parentPID != 0 {
 		admin, _, _ := procIsUserAnAdmin.Call()
@@ -61,7 +60,6 @@ func Prepare() (bool, error) {
 				return true, fmt.Errorf("恢复前端开发服务器地址失败：%w", err)
 			}
 		}
-		go exitWhenParentStops(parentPID)
 		return false, nil
 	}
 
@@ -144,19 +142,6 @@ func elevatedDevServerURL() string {
 		}
 	}
 	return ""
-}
-
-func exitWhenParentStops(parentPID uint32) {
-	const synchronize = 0x00100000
-	handle, _, _ := procOpenProcess.Call(synchronize, 0, uintptr(parentPID))
-	if handle == 0 {
-		os.Exit(0)
-	}
-	defer procCloseHandle.Call(handle)
-	result, _, _ := procWaitForSingle.Call(handle, 0xFFFFFFFF)
-	if result == waitObject0 || result == waitFailed {
-		os.Exit(0)
-	}
 }
 
 func mustGetwd() string {
