@@ -28,7 +28,7 @@ func New(directory string, retentionDays int) (*Logger, error) {
 	if err := writer.prune(); err != nil { return nil, fmt.Errorf("prune expired logs: %w", err) }
 	if err := writer.rotate(time.Now()); err != nil { return nil, fmt.Errorf("open daily log: %w", err) }
 	level := new(slog.LevelVar)
-	level.Set(slog.LevelInfo)
+	level.Set(defaultLevel)
 	handler := slog.NewTextHandler(io.MultiWriter(os.Stdout, writer), &slog.HandlerOptions{Level: level})
 	return &Logger{writer: writer, level: level, log: slog.New(handler)}, nil
 }

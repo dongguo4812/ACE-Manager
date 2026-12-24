@@ -9,7 +9,7 @@ Windows desktop application for ACE (AntiCheatExpert) instance discovery, proces
 - Wails v3.2.0
 - Go 1.26+
 - Vue 3 + TypeScript + Vite
-- Structured application logging with Go slog
+- Structured application logging with Go slog (DEBUG by default in development, INFO in production)
 
 ## Development
 
@@ -48,7 +48,7 @@ ACE Manager/
     └── ...
 ```
 
-The log retention period is configurable in the application. The default is 30 days; setting it to 0 keeps logs indefinitely. Old logs are cleaned when the application starts and when the retention setting changes.
+Development builds record DEBUG-level details; production builds default to INFO. The log retention period is configurable in the application. The default is 30 days; setting it to 0 keeps logs indefinitely. Old logs are cleaned when the application starts and when the retention setting changes.
 
 Each record includes a timestamp, severity, and structured fields such as the module and event name. Sensitive credentials and tokens must not be written to logs.
 

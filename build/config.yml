@@ -11,7 +11,7 @@ info:
 
 dev_mode:
   root_path: .
-  log_level: info
+  log_level: debug
   debounce: 800
   ignore:
     dir:
