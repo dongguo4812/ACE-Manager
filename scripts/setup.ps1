@@ -44,7 +44,7 @@ function Install-Go {
     if (Test-Path $TempRoot) { Remove-Item -LiteralPath $TempRoot -Recurse -Force }
     Expand-Archive -LiteralPath $Archive -DestinationPath $TempRoot -Force
     $ExtractedGo = Join-Path $TempRoot "go"
-    if (-not (Test-Path (Join-Path $ExtractedGo "bin\\go.exe"))) { throw "Go 安装包解压后未找到 go.exe。" }
+    if (-not (Test-Path (Join-Path $ExtractedGo "bin\go.exe"))) { throw "Go 安装包解压后未找到 go.exe。" }
     if (Test-Path $GoRoot) { Remove-Item -LiteralPath $GoRoot -Recurse -Force }
     Move-Item -LiteralPath $ExtractedGo -Destination $GoRoot
     Remove-Item -LiteralPath $TempRoot -Recurse -Force
