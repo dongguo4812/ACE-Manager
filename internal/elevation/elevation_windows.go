@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"syscall"
@@ -186,6 +187,22 @@ func serveHelper(conn net.Conn) error {
 			if req.PID == 0 || req.CreationTime == 0 {
 				res.OK = false
 				res.Error = "进程身份参数无效"
+				break
+			}
+			if req.PriorityClass != perfmeasure.PriorityBelowNormal && req.PriorityClass != perfmeasure.PriorityNormal && req.PriorityClass != perfmeasure.PriorityAboveNormal {
+				res.OK = false
+				res.Error = "管理员辅助进程拒绝不受支持的优先级等级"
+				break
+			}
+			state, readErr := perfmeasure.ReadPriority(req.PID)
+			if readErr != nil {
+				res.OK = false
+				res.Error = readErr.Error()
+				break
+			}
+			if state.CreationTime100ns != req.CreationTime || !strings.EqualFold(filepath.Base(state.ExecutablePath), "SGuard64.exe") {
+				res.OK = false
+				res.Error = "目标进程身份或映像名称不匹配，拒绝修改优先级"
 				break
 			}
 			if err := perfmeasure.SetPriorityClass(req.PID, req.CreationTime, req.PriorityClass); err != nil {
