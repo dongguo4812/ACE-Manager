@@ -133,8 +133,9 @@ try {
     $InstallFrontend = $true
     if ((Test-Path $LockFile) -and (Test-Path $InstalledLock)) {
         $LockTime = (Get-Item -LiteralPath $LockFile).LastWriteTimeUtc
+        $ManifestTime = (Get-Item -LiteralPath (Join-Path $FrontendRoot "package.json")).LastWriteTimeUtc
         $InstalledTime = (Get-Item -LiteralPath $InstalledLock).LastWriteTimeUtc
-        if ($InstalledTime -ge $LockTime) {
+        if ($InstalledTime -ge $LockTime -and $InstalledTime -ge $ManifestTime) {
             & (Join-Path $NodeRoot "npm.cmd") ls --depth=0 --no-audit
             $InstallFrontend = ($LASTEXITCODE -ne 0)
         }
@@ -142,7 +143,13 @@ try {
 
     if ($InstallFrontend -and (Test-Path $LockFile)) {
         Write-Step "按 package-lock.json 安装/修复前端依赖..."
-        Invoke-Checked (Join-Path $NodeRoot "npm.cmd") @("ci", "--no-audit", "--no-fund") $FrontendRoot
+        try {
+            Invoke-Checked (Join-Path $NodeRoot "npm.cmd") @("ci", "--no-audit", "--no-fund") $FrontendRoot
+        }
+        catch {
+            Write-Step "依赖锁文件与 package.json 不一致，重新生成锁文件并安装..."
+            Invoke-Checked (Join-Path $NodeRoot "npm.cmd") @("install", "--no-audit", "--no-fund") $FrontendRoot
+        }
     }
     elseif ($InstallFrontend) {
         Write-Step "首次安装前端依赖并生成 package-lock.json..."
