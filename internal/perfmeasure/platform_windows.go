@@ -31,7 +31,11 @@ var (
  procQueryFullProcessImageName = kernel32.NewProc("QueryFullProcessImageNameW")
 )
 
-const processQueryInformation = 0x0400
+const (
+ processQueryInformation = 0x0400
+ processQueryLimitedInformation = 0x1000
+ processSetInformation = 0x0200
+)
 
 func capturePlatform(pid uint32)(Sample,error){
  handle,_,callErr:=procOpenProcess.Call(processQueryInformation,0,uintptr(pid))
@@ -52,8 +56,8 @@ func capturePlatform(pid uint32)(Sample,error){
 func filetimeValue(value filetime)uint64{return uint64(value.High)<<32|uint64(value.Low)}
 
 func readPriorityPlatform(pid uint32)(PriorityState,error){
- handle,_,callErr:=procOpenProcess.Call(0x0400,0,uintptr(pid))
- if handle==0{return PriorityState{},fmt.Errorf("打开进程 %d 读取优先级失败: %w",pid,callErr)}
+ handle,_,callErr:=procOpenProcess.Call(processQueryLimitedInformation,0,uintptr(pid))
+ if handle==0{return PriorityState{},fmt.Errorf("打开进程 %d 读取优先级失败（PROCESS_QUERY_LIMITED_INFORMATION）: %w",pid,callErr)}
  defer procCloseHandle.Call(handle)
  priority,_,callErr:=procGetPriorityClass.Call(handle)
  if priority==0{return PriorityState{},fmt.Errorf("读取进程 %d 优先级失败: %w",pid,callErr)}
@@ -69,8 +73,8 @@ func readPriorityPlatform(pid uint32)(PriorityState,error){
 }
 
 func setPriorityPlatform(pid uint32,creationTime100ns uint64,priorityClass uint32)error{
- handle,_,callErr:=procOpenProcess.Call(0x0600,0,uintptr(pid))
- if handle==0{return fmt.Errorf("打开进程 %d 修改优先级失败（不请求管理员权限）: %w",pid,callErr)}
+ handle,_,callErr:=procOpenProcess.Call(processQueryLimitedInformation|processSetInformation,0,uintptr(pid))
+ if handle==0{return fmt.Errorf("打开进程 %d 修改优先级失败（PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SET_INFORMATION）: %w",pid,callErr)}
  defer procCloseHandle.Call(handle)
  var creation,exit,kernel,user filetime
  ok,_,callErr:=procGetProcessTimes.Call(handle,uintptr(unsafe.Pointer(&creation)),uintptr(unsafe.Pointer(&exit)),uintptr(unsafe.Pointer(&kernel)),uintptr(unsafe.Pointer(&user)))
