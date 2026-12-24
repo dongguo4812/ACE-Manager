@@ -64,7 +64,7 @@ func main() {
 	})
 	app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Title: "ACE Manager", Width: 1180, Height: 760,
-		BackgroundColour: application.NewRGB(15, 20, 30), URL: "/",
+		BackgroundColour: application.NewRGB(15, 20, 30),
 	})
 	runErr := app.Run()
 	service.Close()
