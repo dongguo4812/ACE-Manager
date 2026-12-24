@@ -35,6 +35,7 @@ type response struct {
 	OK     bool                 `json:"ok"`
 	Error  string               `json:"error,omitempty"`
 	Events []processwatch.Event `json:"events,omitempty"`
+	Priority *perfmeasure.PriorityState `json:"priority,omitempty"`
 }
 
 type connection struct {
