@@ -21,6 +21,9 @@ func ReadPriority(uint32) (perfmeasure.PriorityState, error) {
 func RestorePriorityClass(uint32, uint64, uint32) error {
 	return fmt.Errorf("当前平台不支持管理员进程优先级恢复")
 }
+func ReadPriorityIfConnected(uint32) (perfmeasure.PriorityState, error) {
+	return perfmeasure.PriorityState{}, fmt.Errorf("当前平台不支持管理员进程优先级读取")
+}
 func SetPriorityClass(uint32, uint64, uint32) error {
 	return fmt.Errorf("当前平台不支持管理员进程优先级操作")
 }
