@@ -26,8 +26,11 @@ tasks:
       - task: windows:run
 
   test:
-    summary: Run Go tests
+    summary: Resolve modules and run Go tests
+    env:
+      CGO_ENABLED: "0"
     cmds:
+      - go mod tidy
       - go test ./...
 
   scan:
