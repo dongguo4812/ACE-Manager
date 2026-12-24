@@ -28,13 +28,13 @@ dev_mode:
       - "*.go"
     git_ignore: true
   executes:
-    - cmd: wails3 task common:install:frontend:deps
+    - cmd: go run github.com/wailsapp/wails/v3/cmd/wails3@v3.2.0 task common:install:frontend:deps
       type: once
-    - cmd: wails3 task common:dev:frontend
+    - cmd: go run github.com/wailsapp/wails/v3/cmd/wails3@v3.2.0 task common:dev:frontend
       type: background
     - cmd: go mod tidy
       type: blocking
-    - cmd: wails3 task build
+    - cmd: go run github.com/wailsapp/wails/v3/cmd/wails3@v3.2.0 task build
       type: blocking
-    - cmd: wails3 task run
+    - cmd: go run github.com/wailsapp/wails/v3/cmd/wails3@v3.2.0 task run
       type: primary
