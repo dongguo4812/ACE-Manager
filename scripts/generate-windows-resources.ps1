@@ -11,12 +11,12 @@ $Syso = Join-Path $ProjectRoot "wails_windows_amd64.syso"
 function Invoke-Go([string[]]$Arguments) {
     & go @Arguments
     if ($LASTEXITCODE -ne 0) {
-        throw "Windows 资源生成失败（退出码 $LASTEXITCODE）：go $($Arguments -join ' ')"
+        throw "Windows resource generation failed (exit code $LASTEXITCODE): go $($Arguments -join ' ')"
     }
 }
 
 if (-not (Test-Path -LiteralPath $AppIcon)) {
-    Write-Host "[ACE Manager] 首次生成应用图标源文件..."
+    Write-Host "[ACE Manager] Creating the initial application icon source..."
     Push-Location $BuildRoot
     try {
         Invoke-Go @("run", "github.com/wailsapp/wails/v3/cmd/wails3@v3.2.0", "generate", "icons", "-example")
@@ -43,11 +43,11 @@ foreach ($Output in $Outputs) {
 }
 
 if (-not $NeedsGeneration) {
-    Write-Host "[ACE Manager] Windows ICO 和 syso 均为最新，跳过生成。"
+    Write-Host "[ACE Manager] Windows ICO and syso are up to date; generation skipped."
     exit 0
 }
 
-Write-Host "[ACE Manager] 图标或 manifest 已变化，更新 ICO 和 syso..."
+Write-Host "[ACE Manager] Icon or manifest changed; regenerating ICO and syso..."
 Push-Location $BuildRoot
 try {
     Invoke-Go @("run", "github.com/wailsapp/wails/v3/cmd/wails3@v3.2.0", "generate", "icons", "-input", "appicon.png", "-windowsfilename", "windows/icon.ico", "-macfilename", "")
