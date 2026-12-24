@@ -20,7 +20,7 @@ tasks:
       - powershell.exe -NoProfile -ExecutionPolicy Bypass -File ./scripts/setup.ps1 -Mode Doctor
 
   dev:
-    summary: 初始化环境并启动桌面开发客户端
+    summary: 检查系统工具链并启动桌面开发客户端
     cmds:
       - powershell.exe -NoProfile -ExecutionPolicy Bypass -File ./scripts/setup.ps1 -Mode Dev
 
@@ -43,7 +43,7 @@ tasks:
       - task: windows:run
 
   test:
-    summary: 初始化环境并运行 Go 自动化测试
+    summary: 检查系统工具链并运行 Go 自动化测试
     cmds:
       - powershell.exe -NoProfile -ExecutionPolicy Bypass -File ./scripts/setup.ps1 -Mode Test
 
