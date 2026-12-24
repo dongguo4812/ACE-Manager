@@ -83,7 +83,7 @@ func(s *AppService)GetProcessMonitorStatus()ProcessMonitorStatus{
 // StopProcessMonitor 停止监听并等待隐藏的 PowerShell 订阅进程退出。
 func(s *AppService)StopProcessMonitor()error{
  s.monitorMu.Lock();monitor:=s.processMonitor
- if monitor==nil{s.monitorStatus.State="stopped";s.monitorMu.Unlock();return nil}
+ if monitor==nil{s.monitorStatus.State="stopped";s.monitorStatus.ActiveProcesses=[]processwatch.Event{};s.monitorMu.Unlock();return nil}
  s.monitorStatus.State="stopping";s.monitorMu.Unlock()
  monitor.Stop()
  s.monitorMu.Lock();if s.processMonitor==monitor{s.processMonitor=nil};s.monitorStatus.State="stopped";s.monitorStatus.ActiveProcesses=[]processwatch.Event{};s.monitorMu.Unlock()
