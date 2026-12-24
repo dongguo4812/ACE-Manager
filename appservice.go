@@ -85,7 +85,7 @@ func(s *AppService)StopProcessMonitor()error{
  if monitor==nil{s.monitorStatus.State="stopped";s.monitorMu.Unlock();return nil}
  s.monitorStatus.State="stopping";s.monitorMu.Unlock()
  monitor.Stop()
- s.monitorMu.Lock();if s.processMonitor==monitor{s.processMonitor=nil};s.monitorStatus.State="stopped";s.monitorMu.Unlock()
+ s.monitorMu.Lock();if s.processMonitor==monitor{s.processMonitor=nil};s.monitorStatus.State="stopped";s.monitorStatus.ActiveProcesses=[]processwatch.Event{};s.monitorMu.Unlock()
  s.logger.Info("进程生命周期监控已停止")
  return nil
 }
@@ -204,11 +204,13 @@ func(s *AppService)MeasureACEPerformance()([]PerformanceMeasurement,error){
  time.Sleep(time.Second)
  s.monitorMu.RLock()
  current:=append([]processwatch.Event(nil),s.monitorStatus.ActiveProcesses...)
+ stillMonitoring:=s.monitorStatus.State=="running"
  s.monitorMu.RUnlock()
  for i:=range results{
   first,ok:=before[results[i].ProcessID]
   if !ok{continue}
-  stillActive:=false
+  stillActive:=stillMonitoring
+  if stillActive { stillActive=false }
   for _,event:=range current{
    if event.ProcessID==results[i].ProcessID&&strings.EqualFold(event.ProcessName,results[i].ProcessName){stillActive=true;break}
   }
