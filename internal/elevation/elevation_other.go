@@ -17,4 +17,5 @@ func StartProcessMonitor(context.Context, func(processwatch.Event), func(error))
 func SetPriorityClass(uint32, uint64, uint32) error {
 	return fmt.Errorf("当前平台不支持管理员进程优先级操作")
 }
+func IsConnected() bool { return false }
 func Close() {}
