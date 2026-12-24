@@ -28,9 +28,9 @@ dev_mode:
       - "*.go"
     git_ignore: true
   executes:
-    - cmd: go run github.com/wailsapp/wails/v3/cmd/wails3@v3.2.0 task common:dev:frontend
+    - cmd: ./.tools/bin/wails3.exe task common:dev:frontend
       type: background
-    - cmd: go run github.com/wailsapp/wails/v3/cmd/wails3@v3.2.0 task dev:build
+    - cmd: ./.tools/bin/wails3.exe task dev:build
       type: blocking
-    - cmd: go run github.com/wailsapp/wails/v3/cmd/wails3@v3.2.0 task run
+    - cmd: ./.tools/bin/wails3.exe task run
       type: primary
