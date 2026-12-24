@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/dongguo4812/ACE-Manager/internal/elevation"
 	"github.com/dongguo4812/ACE-Manager/internal/logging"
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
@@ -17,6 +18,14 @@ var assets embed.FS
 const appVersion = "0.1.0-dev"
 
 func main() {
+	shouldExit, elevationErr := elevation.Prepare()
+	if shouldExit {
+		if elevationErr != nil {
+			log.Printf("ACE Manager 未能完成管理员提权：%v", elevationErr)
+		}
+		return
+	}
+
 	dataDir, err := os.UserConfigDir()
 	if err != nil {
 		log.Fatalf("resolve user config directory: %v", err)
