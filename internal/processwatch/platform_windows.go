@@ -84,7 +84,8 @@ func startPlatformMonitor(ctx context.Context, onEvent func(Event), onError func
 	stopPath := filepath.Clean(stopHandle.Name())
 	if err := stopHandle.Close(); err != nil { _ = os.Remove(stopPath); return nil, fmt.Errorf("关闭监听停止标记失败: %w", err) }
 	if err := os.Remove(stopPath); err != nil { return nil, fmt.Errorf("初始化监听停止标记失败: %w", err) }
-	cmd := exec.Command("powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded, stopPath)
+	cmd := exec.Command("powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded)
+	cmd.Env = append(os.Environ(), "ACE_MANAGER_STOP_FILE="+stopPath)
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: noWindow}
 	stdout, err := cmd.StdoutPipe()
 	if err != nil { return nil, fmt.Errorf("创建进程监听输出管道失败: %w", err) }
