@@ -44,8 +44,12 @@ const (
  processPriorityAccess = processQueryInformation | processSetInformation | processSynchronize
 )
 
-func capturePlatform(pid uint32)(Sample,error){
- handle,_,callErr:=procOpenProcess.Call(processQueryLimitedInformation,0,uintptr(pid))
+func capturePlatform(pid uint32)(Sample,error){return captureWithAccess(pid,processQueryLimitedInformation)}
+
+func captureElevatedPlatform(pid uint32)(Sample,error){return captureWithAccess(pid,processQueryInformation)}
+
+func captureWithAccess(pid uint32,access uint32)(Sample,error){
+ handle,_,callErr:=procOpenProcess.Call(uintptr(access),0,uintptr(pid))
  if handle==0{return Sample{},fmt.Errorf("打开进程 %d 失败（只读查询权限）: %w",pid,callErr)}
  defer procCloseHandle.Call(handle)
  var creation,exit,kernel,user filetime
