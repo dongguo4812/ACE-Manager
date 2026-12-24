@@ -81,35 +81,37 @@
 
 ## Windows 开发环境与依赖安装
 
-项目使用根目录的 `toolchain.json` 统一声明开发工具版本：
+项目使用根目录的 `toolchain.json` 声明 Windows 开发环境的最低版本与推荐版本：
 
-- Go：`1.27.5`
-- Node.js：`22.14.0`
-- npm：`10.9.2`
-- Wails CLI：`3.2.0`
-- Task：`3.43.3`
+- 最低 Go：`1.26.0`；推荐 Go：`1.27.5`
+- 最低 Node.js：`22.12.0`；推荐 Node.js：`22.14.0`
+- 最低 npm：`10.9.0`；推荐 npm：`10.9.2`
+- Wails CLI：固定使用 `3.2.0`
+- Task：推荐 `3.43.3`
 
 ### 初始化与日常命令
 
 在仓库根目录执行：
 
-- `task setup`：下载项目固定版本的 Go、Node.js，安装 Go 模块和前端 npm 依赖，安装 Task，生成 Wails TypeScript 绑定。
-- `task doctor`：检查项目本地工具链、Go 模块校验和前端依赖安装状态。
-- `task dev`：自动初始化/校验依赖后启动桌面开发环境。
-- `task build`：自动初始化/校验依赖后构建 Windows 桌面应用。
-- `task test`：自动初始化/校验依赖后运行 Go 测试。
+- `task setup`：**复用系统已有 Go、Node.js 和 npm**，安装 Go 模块与前端 npm 依赖，生成 Wails TypeScript 绑定；系统没有 Task 时才在项目 `.tools\\bin` 安装。
+- `task doctor`：检查系统工具链、Go 模块校验和前端依赖安装状态。
+- `task dev`：复用已有工具和依赖，必要时补齐项目依赖后启动桌面开发环境。
+- `task build`：复用已有工具和依赖后构建 Windows 桌面应用。
+- `task test`：复用已有工具和依赖后运行 Go 测试。
 
 如果电脑尚未安装 Task，可直接在仓库根目录运行：
 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\\scripts\\setup.ps1 -Mode Setup`
-完成后可通过项目目录 `.tools\\bin\\task.exe` 执行 Task 任务。
+安装的仅是 Task 项目工具，不会再次安装 Go 或 Node.js。
 
-### 隔离与锁定规则
+### 复用与锁定规则
 
-- Go、Node.js、npm、Task 和缓存放在仓库的 `.tools` 目录，不写入系统 PATH，不覆盖用户已安装的全局工具。Go 与 Node.js 压缩包在解压前按清单中的 SHA-256 校验。
-- Wails CLI 通过 Go 模块版本 `v3.2.0` 调用，不依赖 PATH 中可能存在的旧版 `wails3.exe`。
+- Go、Node.js、npm 必须由系统预先安装。脚本从当前 PATH 检测并直接调用；版本满足最低要求即可，不强制要求与推荐补丁版本完全一致。
+- 若系统缺少 Go、Node.js 或 npm，或版本低于最低要求，脚本只报告原因并停止，**不会自动下载、重复安装、覆盖或修改系统 PATH**。
+- Go 模块继续使用系统默认 GOPATH、模块缓存和构建缓存；npm 继续使用系统默认 npm 缓存，避免同一套依赖在项目目录再次缓存。
+- 只有系统缺少 Task 时，才把固定版本 Task 安装到项目 `.tools\\bin`；已有系统 Task 直接复用。
+- Wails CLI 通过 Go 模块版本 `v3.2.0` 调用，复用 Go 模块缓存，不依赖 PATH 中可能存在的旧版 `wails3.exe`。
 - Go 模块由 `go.mod` / `go.sum` 管理；前端直接依赖在 `frontend/package.json` 中固定精确版本，并由 `frontend/package-lock.json` 锁定传递依赖。
 - 首次 `task setup` 会生成尚未存在的 `go.sum` 和 `frontend/package-lock.json`。首次初始化后应将这两个锁文件提交到 Git；后续初始化会使用锁文件验证/安装依赖。
-- `.tools`、下载缓存、Go 构建缓存和 npm 缓存不提交到 Git。
+- `.tools` 仅存放缺失的项目级 Task 等工具，不存放 Go、Node.js 运行时。
 - Go 模块代理失败时，初始化脚本只在当前进程内临时尝试 `GOPROXY=direct`，结束后恢复原环境变量，不修改系统或用户设置。
-- 初始化需要访问 Go 官方下载站、Node.js 官方下载站、GitHub Go 模块源和 npm registry。网络策略阻断这些站点时会明确报错，不会静默跳过依赖。
 
