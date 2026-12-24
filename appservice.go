@@ -217,6 +217,31 @@ type PerformanceMeasurement struct{
 }
 
 // MeasureACEPerformance 只读采集 ACE 进程 CPU 时间与进程级 I/O 计数器，不修改进程优先级或亲和性。
+
+func(s *AppService)removeConfirmedExitedProcess(target processwatch.Event) {
+ s.monitorMu.Lock()
+ found := false
+ for _, active := range s.monitorStatus.ActiveProcesses {
+  if active.ProcessID == target.ProcessID && strings.EqualFold(active.ProcessName, target.ProcessName) {
+   activeAt, activeErr := time.Parse(time.RFC3339Nano, active.Timestamp)
+   targetAt, targetErr := time.Parse(time.RFC3339Nano, target.Timestamp)
+   if activeErr == nil && targetErr == nil && activeAt.After(targetAt) { s.monitorMu.Unlock(); return }
+   found = true
+   break
+  }
+ }
+ if found {
+  stopped := target
+  stopped.Type = "stop"
+  stopped.Timestamp = time.Now().UTC().Format(time.RFC3339Nano)
+  applyProcessEvent(&s.monitorStatus, stopped)
+  s.monitorStatus.Events = append(s.monitorStatus.Events, stopped)
+  if len(s.monitorStatus.Events) > 1000 { s.monitorStatus.Events = append([]processwatch.Event(nil), s.monitorStatus.Events[len(s.monitorStatus.Events)-1000:]...) }
+ }
+ s.monitorMu.Unlock()
+ if found { s.cleanupExitedPriorityRecord(processwatch.Event{Type:"stop", ProcessID:target.ProcessID, ProcessName:target.ProcessName, Timestamp:time.Now().UTC().Format(time.RFC3339Nano)}) }
+}
+
 func(s *AppService)MeasureACEPerformance()([]PerformanceMeasurement,error){
  s.monitorMu.RLock()
  if s.monitorStatus.State!="running"{s.monitorMu.RUnlock();return nil,fmt.Errorf("请先启动进程监控，再采集 ACE 性能基线")}
@@ -234,7 +259,12 @@ func(s *AppService)MeasureACEPerformance()([]PerformanceMeasurement,error){
  for _,event:=range targets{
   result:=PerformanceMeasurement{ProcessName:event.ProcessName,ProcessID:event.ProcessID,ExecutablePath:event.ExecutablePath}
   sample,err:=perfmeasure.Capture(event.ProcessID)
-  if err!=nil{result.Error=err.Error()}else{
+  if err!=nil{
+   result.Error=err.Error()
+   // Access Denied 可能表示進程受保护；只有系统进程快照确认 PID/映像名已不存在时才清理。
+   exists,checkErr:=perfmeasure.ProcessExists(event.ProcessID,event.ProcessName)
+   if checkErr==nil&&!exists{s.removeConfirmedExitedProcess(event)}
+  }else{
    before[event.ProcessID]=sample
    priorityState,priorityErr:=elevation.ReadPriority(event.ProcessID)
    if priorityErr!=nil{result.PriorityError=priorityErr.Error()
