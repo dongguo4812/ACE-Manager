@@ -14,13 +14,23 @@ Windows ACE (AntiCheatExpert) instance discovery, process lifecycle monitoring, 
 
 ## Build and run
 
-Requires Go 1.23+ and Windows PowerShell 5.1+.
+Requires Go 1.23+, Windows PowerShell 5.1+, and [Task](https://taskfile.dev/) installed.
+
+From the repository root, start the development watcher with:
 
 ```powershell
-go test ./...
-go run ./cmd/ace-manager --scan
-go run ./cmd/ace-manager --watch
+task dev
 ```
+
+Other convenience commands:
+
+```powershell
+task scan
+task test
+task build
+```
+
+Equivalent direct commands are `go run ./cmd/ace-manager --watch` and `go run ./cmd/ace-manager --scan`.
 
 The watcher uses temporary WMI event subscriptions owned by the running process. Closing the program unregisters them. It is not a permanent WMI subscription.
 
