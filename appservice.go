@@ -259,6 +259,7 @@ func(s *AppService)ApplyACEProcessPriority(pid uint32)error{
  if err!=nil{return err}
  if record,ok:=s.priorityRestore[pid];ok&&record.CreationTime100ns==state.CreationTime100ns{return fmt.Errorf("该进程已由 ACE Manager 调整过优先级")}
  if state.PriorityClass==perfmeasure.PriorityBelowNormal{return fmt.Errorf("进程已经处于低于正常优先级，无需重复调整")}
+ if state.PriorityClass!=perfmeasure.PriorityNormal&&state.PriorityClass!=perfmeasure.PriorityAboveNormal{return fmt.Errorf("当前进程优先级不是正常或高于正常等级，为避免改变特殊优先级，拒绝自动调整")}
  record:=priorityRestoreRecord{PID:pid,ProcessName:target.ProcessName,ExecutablePath:target.ExecutablePath,CreationTime100ns:state.CreationTime100ns,OriginalPriority:state.PriorityClass,AppliedPriority:perfmeasure.PriorityBelowNormal,AppliedAt:time.Now().UTC().Format(time.RFC3339Nano)}
  s.priorityRestore[pid]=record
  if err=s.persistPriorityRecordsLocked();err!=nil{delete(s.priorityRestore,pid);return err}
@@ -272,11 +273,7 @@ func(s *AppService)restorePriorityLocked(pid uint32)error{
  record,ok:=s.priorityRestore[pid]
  if !ok{return nil}
  state,err:=perfmeasure.ReadPriority(pid)
- if err!=nil{
-  delete(s.priorityRestore,pid)
-  _ = s.persistPriorityRecordsLocked()
-  return nil
- }
+ if err!=nil{return fmt.Errorf("读取待恢复进程优先级失败，恢复记录将保留以便下次重试: %w",err)}
  if state.CreationTime100ns!=record.CreationTime100ns{
   delete(s.priorityRestore,pid)
   _ = s.persistPriorityRecordsLocked()
