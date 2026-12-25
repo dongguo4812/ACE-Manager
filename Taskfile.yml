@@ -30,11 +30,10 @@ tasks:
       - powershell.exe -NoProfile -ExecutionPolicy Bypass -File ./scripts/development/setup.ps1 -Mode Build
 
   dev:build:
-    summary: 先生成最新 Wails TypeScript 服务绑定，再生成 Windows 管理员权限资源并编译开发模式 Go 桌面宿主
+    summary: 生成最新 Wails TypeScript 服务绑定并直接编译开发模式 Go 桌面宿主
     deps:
       - task: common:generate:bindings
     cmds:
-      - task: windows:generate:syso
       - powershell.exe -NoProfile -Command "New-Item -ItemType Directory -Force -Path '{{.BIN_DIR}}' | Out-Null"
       - go build -buildvcs=false -ldflags="-H windowsgui" -o {{.BIN_DIR}}/{{.APP_NAME}}.exe .
     env:

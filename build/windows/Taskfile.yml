@@ -13,7 +13,6 @@ tasks:
     summary: Build ACE Manager for Windows
     deps:
       - task: common:build:frontend
-      - task: generate:syso
     cmds:
       - powershell -NoProfile -Command "New-Item -ItemType Directory -Force -Path '{{.BIN_DIR}}' | Out-Null"
       - go build {{.BUILD_FLAGS}} -o {{.BIN_DIR}}/{{.APP_NAME}}.exe .
