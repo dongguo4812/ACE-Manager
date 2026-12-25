@@ -346,9 +346,10 @@ func serveHelper(conn net.Conn) error {
 				res.Error = readErr.Error()
 				break
 			}
-			if state.CreationTime100ns != req.CreationTime || !strings.EqualFold(filepath.Base(state.ExecutablePath), "SGuard64.exe") {
+			baseName := strings.ToLower(filepath.Base(state.ExecutablePath))
+			if state.CreationTime100ns != req.CreationTime || (baseName != "sguard64.exe" && baseName != "leagueclient.exe") {
 				res.OK = false
-				res.Error = "目标进程身份或映像名称不匹配，拒绝修改优先级"
+				res.Error = "目标进程身份或映像名称不在允许列表中，拒绝修改优先级"
 				break
 			}
 			if err := priority.SetPriorityClass(req.PID, req.CreationTime, req.PriorityClass); err != nil {
