@@ -162,11 +162,6 @@ func enableDebugPrivilege() error {
  return nil
 }
 
-func activeRiotEvent(active map[uint32]processwatch.Event) (processwatch.Event, bool) {
-	for _, event := range active { return event, true }
-	return processwatch.Event{}, false
-}
-
 const gameACERelativePath = `Game\AntiCheatExpert\SGuard\x64\SGuard64.exe`
 
 // resolveGameACEExecutable 从实际 RiotClientServices.exe 及其父进程路径向上查找游戏根目录。
@@ -238,6 +233,7 @@ func serveHelper(conn net.Conn) error {
 			monitor, startErr = processwatch.Start(context.Background(), func(event processwatch.Event) {
 				shouldLaunch := false
 				var generation uint64
+				var triggerEvent processwatch.Event
 				aceStateMu.Lock()
 				switch event.Type {
 				case "start", "snapshot":
@@ -249,6 +245,7 @@ func serveHelper(conn net.Conn) error {
 							aceLaunchAttempted = true
 							shouldLaunch = true
 							generation = sessionGeneration
+							triggerEvent = event
 						}
 					}
 				case "stop":
@@ -265,18 +262,13 @@ func serveHelper(conn net.Conn) error {
 				}
 				aceStateMu.Unlock()
 				if shouldLaunch {
-					go func(expectedGeneration uint64) {
+					go func(expectedGeneration uint64, runtimeEvent processwatch.Event) {
 						time.Sleep(2500 * time.Millisecond)
 						aceStateMu.Lock()
 						if sessionGeneration != expectedGeneration || len(activeRiot) == 0 {
 							aceStateMu.Unlock()
 							return
 						}
-					runtimeEvent, exists := activeRiotEvent(activeRiot)
-					if !exists {
-						aceStateMu.Unlock()
-						return
-					}
 					targetPath, resolveErr := resolveGameACEExecutable(runtimeEvent.ExecutablePath, runtimeEvent.ParentExecutablePath)
 					if resolveErr != nil {
 						aceStateMu.Unlock()
@@ -300,7 +292,7 @@ func serveHelper(conn net.Conn) error {
 						return
 					}
 					sendDiagnostic("检测到 RiotClientServices.exe，已请求启动对应游戏目录 ACE: " + targetPath)
-	}(generation)
+	}(generation, triggerEvent)
 				}
 				select { case events <- event: default: }
 			}, func(watchErr error) {
