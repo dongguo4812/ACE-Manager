@@ -87,7 +87,7 @@ jobs:
         shell: powershell
         run: ./scripts/windows/generate-windows-resources.ps1
 
-      - name: Build versioned Windows GUI executable
+      - name: Build Windows GUI executable
         shell: powershell
         env:
           CGO_ENABLED: "0"
@@ -122,7 +122,7 @@ jobs:
           Copy-Item "dist/ACE-Manager.exe" $stage
           Copy-Item "README.md" $stage
           New-Item -ItemType File -Path (Join-Path $stage "ACE-Manager.portable") -Force | Out-Null
-          $zip = "dist/ACE-Manager-v$version-windows-x64.zip"
+          $zip = "dist/ACE-Manager-windows-x64.zip"
           Compress-Archive -Path (Join-Path $stage "*") -DestinationPath $zip -Force
 
           $compiler = Join-Path "${env:ProgramFiles(x86)}" "Inno Setup 6\ISCC.exe"
@@ -130,7 +130,7 @@ jobs:
           & $compiler "/DAppVersion=$version" "installer/ACE-Manager.iss"
           if ($LASTEXITCODE -ne 0) { throw "Inno Setup compilation failed: $LASTEXITCODE" }
 
-          $setup = "dist/ACE-Manager-v$version-windows-x64-Setup.exe"
+          $setup = "dist/ACE-Manager-windows-x64-Setup.exe"
           if (-not (Test-Path $setup)) { throw "Installer output not found: $setup" }
 
           $zipHash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -150,8 +150,8 @@ jobs:
           generate_release_notes: true
           make_latest: true
           files: |
-            dist/ACE-Manager-v*-windows-x64.zip
-            dist/ACE-Manager-v*-windows-x64.zip.sha256
-            dist/ACE-Manager-v*-windows-x64-Setup.exe
-            dist/ACE-Manager-v*-windows-x64-Setup.exe.sha256
+            dist/ACE-Manager-windows-x64.zip
+            dist/ACE-Manager-windows-x64.zip.sha256
+            dist/ACE-Manager-windows-x64-Setup.exe
+            dist/ACE-Manager-windows-x64-Setup.exe.sha256
             dist/SHA256SUMS
