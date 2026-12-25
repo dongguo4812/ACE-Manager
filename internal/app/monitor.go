@@ -34,7 +34,6 @@ func(s *Service)StartProcessMonitor()error{
   return
   }
   s.monitorMu.Lock()
-  s.monitorStatus.Events=append(s.monitorStatus.Events,event)
   appendRecentMonitorEvent(&s.monitorStatus, event)
   applyProcessEvent(&s.monitorStatus,event)
   s.monitorMu.Unlock()
@@ -159,7 +158,6 @@ func(s *Service)removeConfirmedExitedProcess(target processwatch.Event) {
   stopped.Type = "stop"
   stopped.Timestamp = time.Now().UTC().Format(time.RFC3339Nano)
   applyProcessEvent(&s.monitorStatus, stopped)
-  s.monitorStatus.Events = append(s.monitorStatus.Events, stopped)
   appendRecentMonitorEvent(&s.monitorStatus, stopped)
  }
  s.monitorMu.Unlock()
