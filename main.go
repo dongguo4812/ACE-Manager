@@ -9,7 +9,7 @@ import (
 
 	"github.com/dongguo4812/ACE-Manager/internal/elevation"
 	"github.com/dongguo4812/ACE-Manager/internal/logging"
-	"github.com/wailsapp/wails/v3/pkg/application"
+	"github.com/wailsapp/wails/v3/pkg/application"\n\t"github.com/wailsapp/wails/v3/pkg/events"
 )
 
 //go:embed all:frontend/dist
@@ -60,10 +60,53 @@ func main() {
 		Services:    []application.Service{application.NewService(service)},
 		Assets:      application.AssetOptions{Handler: application.AssetFileServerFS(assets)},
 	})
-	app.Window.NewWithOptions(application.WebviewWindowOptions{
+	window := app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Title: "ACE Manager", Width: 1180, Height: 760,
 		BackgroundColour: application.NewRGB(15, 20, 30),
 	})
+
+	var tray *application.SystemTray
+	setTrayEnabled := func(enabled bool) {
+		if enabled {
+			if tray != nil {
+				return
+			}
+			tray = app.SystemTray.New()
+			tray.SetIcon(trayIcon).SetTooltip("ACE Manager")
+			menu := app.NewMenu()
+			menu.Add("显示主窗口").OnClick(func(_ *application.Context) {
+				window.Show().Focus()
+			})
+			menu.AddSeparator()
+			menu.Add("退出 ACE Manager").OnClick(func(_ *application.Context) {
+				app.Quit()
+			})
+			tray.SetMenu(menu)
+			tray.OnClick(func() {
+				if window.IsVisible() {
+					window.Hide()
+				} else {
+					window.Show().Focus()
+				}
+			})
+			return
+		}
+		if tray != nil {
+			tray.Destroy()
+			tray = nil
+		}
+	}
+	service.minimizeToTrayChanged = setTrayEnabled
+	window.RegisterHook(events.Common.WindowMinimise, func(event *application.WindowEvent) {
+		if service.GetLogSettings().MinimizeToTray {
+			event.Cancel()
+			window.Hide()
+		}
+	})
+	if service.GetLogSettings().MinimizeToTray {
+		setTrayEnabled(true)
+	}
+
 	runErr := app.Run()
 	service.Close()
 	if runErr != nil {
