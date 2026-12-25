@@ -121,7 +121,7 @@ func (s *Service) syncTFTClientPriority() {
  tftRunning := false
  clients := make(map[uint32]processwatch.Event)
  for _, event := range active {
-  if strings.EqualFold(event.ProcessName, "TFTClient-Win64-Shipping.exe") {
+  if strings.EqualFold(event.ProcessName, "TFTTencentClient-Win64-Shipping.exe") || strings.EqualFold(event.ProcessName, "TFTTencentClient.exe") {
    tftRunning = true
   }
   if strings.EqualFold(event.ProcessName, "LeagueClient.exe") && event.ProcessID != 0 {
