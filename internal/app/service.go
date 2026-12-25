@@ -85,6 +85,7 @@ type Service struct {
 	priorityRestorePath string
 	priorityPolicyPath string
 	priorityRestore map[uint32]priorityRestoreRecord
+	tftClientPriorityRestore map[uint32]priorityRestoreRecord
 	priorityPolicies map[string]priorityPolicyRecord
 	scans map[string]*scanTask
 	processMonitor func() `json:"-"`
