@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/dongguo4812/ACE-Manager/internal/app"
 	"github.com/dongguo4812/ACE-Manager/internal/elevation"
 	"github.com/dongguo4812/ACE-Manager/internal/logging"
 	"github.com/dongguo4812/ACE-Manager/internal/singleinstance"
@@ -65,7 +66,7 @@ func main() {
 	}()
 	logger.Info("application starting", "version", appVersion, "log_directory", logDir)
 
-	service, err := newAppService(logger, appDir)
+	service, err := app.New(logger, appDir, appVersion)
 	if err != nil {
 		logger.Error("initialize application service", "error", err)
 		_ = logger.Close()
@@ -116,7 +117,7 @@ func main() {
 			tray = nil
 		}
 	}
-	service.minimizeToTrayChanged = setTrayEnabled
+	service.SetMinimizeToTrayChanged(setTrayEnabled)
 	window.RegisterHook(events.Common.WindowMinimise, func(event *application.WindowEvent) {
 		if service.GetLogSettings().MinimizeToTray {
 			event.Cancel()

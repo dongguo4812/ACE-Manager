@@ -1,4 +1,4 @@
-package main
+package app
 import("context";"crypto/rand";"crypto/sha256";"encoding/hex";"encoding/json";"errors";"fmt";"io";"net/http";"os";"path/filepath";"strconv";"strings";"sync";"time";"github.com/dongguo4812/ACE-Manager/internal/ace";"github.com/dongguo4812/ACE-Manager/internal/autostart";"github.com/dongguo4812/ACE-Manager/internal/elevation";"github.com/dongguo4812/ACE-Manager/internal/logging";"github.com/dongguo4812/ACE-Manager/internal/processwatch";"github.com/dongguo4812/ACE-Manager/internal/priority")
 type UpdateInfo struct{CurrentVersion string `json:"currentVersion"`;HasRelease bool `json:"hasRelease"`;LatestVersion string `json:"latestVersion"`;ReleaseName string `json:"releaseName"`;ReleaseNotes string `json:"releaseNotes"`;ReleaseURL string `json:"releaseUrl"`;PublishedAt string `json:"publishedAt"`;UpdateAvailable bool `json:"updateAvailable"`;CurrentNewer bool `json:"currentNewer"`}
 type LogSettings struct{RetentionDays int `json:"retentionDays"`;LogDirectory string `json:"logDirectory"`;AutoStartMonitor bool `json:"autoStartMonitor"`;LaunchAtLogin bool `json:"launchAtLogin"`;MinimizeToTray bool `json:"minimizeToTray"`}
@@ -8,14 +8,14 @@ type scanTask struct{status ACEScanStatus;cancel context.CancelFunc}
 type priorityRestoreRecord struct{PID uint32 `json:"pid"`;ProcessName string `json:"processName"`;ExecutablePath string `json:"executablePath"`;CreationTime100ns uint64 `json:"creationTime100ns"`;OriginalPriority uint32 `json:"originalPriority"`;AppliedPriority uint32 `json:"appliedPriority"`;AppliedAt string `json:"appliedAt"`}
 type priorityPolicyRecord struct{ExecutablePath string `json:"executablePath"`;PriorityClass uint32 `json:"priorityClass"`;UpdatedAt string `json:"updatedAt"`}
 type ProcessMonitorStatus struct{State string `json:"state"`;StartedAt string `json:"startedAt"`;Events []processwatch.Event `json:"events"`;ActiveProcesses []processwatch.Event `json:"activeProcesses"`;Error string `json:"error"`}
-type AppService struct{mu sync.RWMutex;instanceMu sync.Mutex;monitorMu sync.RWMutex;priorityMu sync.Mutex;logger *logging.Logger;settings appSettings;settingsPath string;instanceStorePath string;priorityRestorePath string;priorityPolicyPath string;priorityRestore map[uint32]priorityRestoreRecord;priorityPolicies map[string]priorityPolicyRecord;scans map[string]*scanTask;processMonitor func();minimizeToTrayChanged func(bool);monitorStatus ProcessMonitorStatus}
-func newAppService(logger *logging.Logger,appDir string)(*AppService,error){if e:=os.MkdirAll(appDir,0700);e!=nil{return nil,fmt.Errorf("create application data directory: %w",e)};p:=filepath.Join(appDir,"settings.json");settings:=appSettings{LogRetentionDays:30};data,e:=os.ReadFile(p);switch{case e==nil:if x:=json.Unmarshal(data,&settings);x!=nil{logger.Warn("settings file is invalid; defaults will be used","path",p,"error",x);settings=appSettings{LogRetentionDays:30}};case errors.Is(e,os.ErrNotExist):logger.Info("settings file not found; using defaults","path",p);default:return nil,fmt.Errorf("read application settings: %w",e)};if settings.LogRetentionDays<0||settings.LogRetentionDays>3650{logger.Warn("configured log retention is out of range; resetting to default","value",settings.LogRetentionDays);settings.LogRetentionDays=30};if e:=logger.SetRetentionDays(settings.LogRetentionDays);e!=nil{return nil,fmt.Errorf("apply log retention setting: %w",e)};service:=&AppService{logger:logger,settings:settings,settingsPath:p,instanceStorePath:filepath.Join(appDir,"ace-instances.json"),priorityRestorePath:filepath.Join(appDir,"priority-restore.json"),priorityPolicyPath:filepath.Join(appDir,"priority-policies.json"),priorityRestore:map[uint32]priorityRestoreRecord{},priorityPolicies:map[string]priorityPolicyRecord{},scans:map[string]*scanTask{},monitorStatus:ProcessMonitorStatus{State:"stopped",Events:[]processwatch.Event{},ActiveProcesses:[]processwatch.Event{}}};if restoreErr:=service.restorePersistedPriorities();restoreErr!=nil{logger.Warn("读取上次进程优先级记录失败","error",restoreErr)};if policyErr:=service.restorePersistedPriorityPolicies();policyErr!=nil{logger.Warn("读取持久化进程优先级设置失败","error",policyErr)};return service,nil}
+type Service struct{version string;mu sync.RWMutex;instanceMu sync.Mutex;monitorMu sync.RWMutex;priorityMu sync.Mutex;logger *logging.Logger;settings appSettings;settingsPath string;instanceStorePath string;priorityRestorePath string;priorityPolicyPath string;priorityRestore map[uint32]priorityRestoreRecord;priorityPolicies map[string]priorityPolicyRecord;scans map[string]*scanTask;processMonitor func();minimizeToTrayChanged func(bool);monitorStatus ProcessMonitorStatus}
+func newService(logger *logging.Logger,appDir string)(*Service,error){if e:=os.MkdirAll(appDir,0700);e!=nil{return nil,fmt.Errorf("create application data directory: %w",e)};p:=filepath.Join(appDir,"settings.json");settings:=appSettings{LogRetentionDays:30};data,e:=os.ReadFile(p);switch{case e==nil:if x:=json.Unmarshal(data,&settings);x!=nil{logger.Warn("settings file is invalid; defaults will be used","path",p,"error",x);settings=appSettings{LogRetentionDays:30}};case errors.Is(e,os.ErrNotExist):logger.Info("settings file not found; using defaults","path",p);default:return nil,fmt.Errorf("read application settings: %w",e)};if settings.LogRetentionDays<0||settings.LogRetentionDays>3650{logger.Warn("configured log retention is out of range; resetting to default","value",settings.LogRetentionDays);settings.LogRetentionDays=30};if e:=logger.SetRetentionDays(settings.LogRetentionDays);e!=nil{return nil,fmt.Errorf("apply log retention setting: %w",e)};service:=&Service{logger:logger,version:version,settings:settings,settingsPath:p,instanceStorePath:filepath.Join(appDir,"ace-instances.json"),priorityRestorePath:filepath.Join(appDir,"priority-restore.json"),priorityPolicyPath:filepath.Join(appDir,"priority-policies.json"),priorityRestore:map[uint32]priorityRestoreRecord{},priorityPolicies:map[string]priorityPolicyRecord{},scans:map[string]*scanTask{},monitorStatus:ProcessMonitorStatus{State:"stopped",Events:[]processwatch.Event{},ActiveProcesses:[]processwatch.Event{}}};if restoreErr:=service.restorePersistedPriorities();restoreErr!=nil{logger.Warn("读取上次进程优先级记录失败","error",restoreErr)};if policyErr:=service.restorePersistedPriorityPolicies();policyErr!=nil{logger.Warn("读取持久化进程优先级设置失败","error",policyErr)};return service,nil}
 // GetAppVersion 返回当前桌面程序版本。
-func(s *AppService)GetAppVersion()string{return appVersion}
+func(s *Service)GetAppVersion()string{return s.version}
 
 // CheckForUpdates 从 GitHub Releases 查询最新正式版本；不下载或替换本地程序。
-func(s *AppService)CheckForUpdates()(UpdateInfo,error){
- info:=UpdateInfo{CurrentVersion:appVersion}
+func(s *Service)CheckForUpdates()(UpdateInfo,error){
+ info:=UpdateInfo{CurrentVersion:s.version}
  ctx,cancel:=context.WithTimeout(context.Background(),12*time.Second);defer cancel()
  req,err:=http.NewRequestWithContext(ctx,http.MethodGet,"https://api.github.com/repos/dongguo4812/ACE-Manager/releases/latest",nil)
  if err!=nil{return info,fmt.Errorf("创建版本检查请求失败: %w",err)}
@@ -38,10 +38,10 @@ func(s *AppService)CheckForUpdates()(UpdateInfo,error){
  notes:=[]rune(info.ReleaseNotes);if len(notes)>12000{info.ReleaseNotes=string(notes[:12000])+"\n\n（更新说明过长，已截断）"}
  info.ReleaseURL=release.HTMLURL
  info.PublishedAt=release.PublishedAt
- versionOrder:=compareAppVersions(info.LatestVersion,appVersion)
+ versionOrder:=compareAppVersions(info.LatestVersion,s.version)
  info.UpdateAvailable=versionOrder>0
  info.CurrentNewer=versionOrder<0
- s.logger.Info("版本检查完成","current_version",appVersion,"latest_version",info.LatestVersion,"update_available",info.UpdateAvailable)
+ s.logger.Info("版本检查完成","current_version",s.version,"latest_version",info.LatestVersion,"update_available",info.UpdateAvailable)
  return info,nil
 }
 
@@ -64,11 +64,11 @@ func compareAppVersions(left,right string)int{
  if ap>bp{return 1};if ap<bp{return -1};return 0
 }
 
-func(s *AppService)GetLogSettings()LogSettings{s.mu.RLock();defer s.mu.RUnlock();return LogSettings{RetentionDays:s.settings.LogRetentionDays,LogDirectory:s.logger.LogDir(),AutoStartMonitor:s.settings.AutoStartMonitor,LaunchAtLogin:s.settings.LaunchAtLogin,MinimizeToTray:s.settings.MinimizeToTray}}
-func(s *AppService)SetLogRetentionDays(days int)error{if days<0||days>3650{return fmt.Errorf("log retention must be between 0 and 3650 days")};s.mu.Lock();defer s.mu.Unlock();next:=s.settings;next.LogRetentionDays=days;data,e:=json.MarshalIndent(next,"","  ");if e!=nil{return fmt.Errorf("encode application settings: %w",e)};tmp:=s.settingsPath+".tmp";if e=os.WriteFile(tmp,data,0600);e!=nil{return fmt.Errorf("write temporary settings file: %w",e)};if e=os.Rename(tmp,s.settingsPath);e!=nil{_ = os.Remove(tmp);return fmt.Errorf("replace application settings: %w",e)};if e=s.logger.SetRetentionDays(days);e!=nil{s.logger.Error("apply new log retention setting","days",days,"error",e);return fmt.Errorf("apply log retention: %w",e)};s.settings=next;s.logger.Info("log retention setting updated","retention_days",days);return nil}
+func(s *Service)GetLogSettings()LogSettings{s.mu.RLock();defer s.mu.RUnlock();return LogSettings{RetentionDays:s.settings.LogRetentionDays,LogDirectory:s.logger.LogDir(),AutoStartMonitor:s.settings.AutoStartMonitor,LaunchAtLogin:s.settings.LaunchAtLogin,MinimizeToTray:s.settings.MinimizeToTray}}
+func(s *Service)SetLogRetentionDays(days int)error{if days<0||days>3650{return fmt.Errorf("log retention must be between 0 and 3650 days")};s.mu.Lock();defer s.mu.Unlock();next:=s.settings;next.LogRetentionDays=days;data,e:=json.MarshalIndent(next,"","  ");if e!=nil{return fmt.Errorf("encode application settings: %w",e)};tmp:=s.settingsPath+".tmp";if e=os.WriteFile(tmp,data,0600);e!=nil{return fmt.Errorf("write temporary settings file: %w",e)};if e=os.Rename(tmp,s.settingsPath);e!=nil{_ = os.Remove(tmp);return fmt.Errorf("replace application settings: %w",e)};if e=s.logger.SetRetentionDays(days);e!=nil{s.logger.Error("apply new log retention setting","days",days,"error",e);return fmt.Errorf("apply log retention: %w",e)};s.settings=next;s.logger.Info("log retention setting updated","retention_days",days);return nil}
 
 // SetMonitorAutoStart 保存是否在应用启动时自动开启进程监控。
-func(s *AppService)SetMonitorAutoStart(enabled bool)error{
+func(s *Service)SetMonitorAutoStart(enabled bool)error{
  s.mu.Lock()
  defer s.mu.Unlock()
  next:=s.settings
@@ -84,7 +84,7 @@ func(s *AppService)SetMonitorAutoStart(enabled bool)error{
 }
 
  // SetLaunchAtLogin 配置当前 Windows 用户登录时启动 ACE Manager。
-func(s *AppService)SetLaunchAtLogin(enabled bool)error{
+func(s *Service)SetLaunchAtLogin(enabled bool)error{
  s.mu.Lock()
  defer s.mu.Unlock()
  if err:=autostart.SetLaunchAtLogin(enabled);err!=nil{return err}
@@ -101,7 +101,7 @@ func(s *AppService)SetLaunchAtLogin(enabled bool)error{
 }
 
 // SetMinimizeToTray 保存最小化到系统托盘设置，并立即更新窗口行为。
-func(s *AppService)SetMinimizeToTray(enabled bool)error{
+func(s *Service)SetMinimizeToTray(enabled bool)error{
  s.mu.Lock()
  next:=s.settings
  next.MinimizeToTray=enabled
@@ -118,14 +118,14 @@ func(s *AppService)SetMinimizeToTray(enabled bool)error{
  return nil
 }
 
-func(s *AppService)StartACEScan(roots []string)(string,error){if len(roots)==0{roots=ace.DefaultScanRoots()};if len(roots)==0{return "",fmt.Errorf("没有可扫描的默认目录，请添加自定义目录")};var b [12]byte;if _,e:=rand.Read(b[:]);e!=nil{return "",fmt.Errorf("生成扫描任务编号失败：%w",e)};id:=hex.EncodeToString(b[:]);ctx,cancel:=context.WithCancel(context.Background());task:=&scanTask{status:ACEScanStatus{ID:id,State:"running",Instances:[]ace.Instance{},Issues:[]ace.ScanIssue{}}};s.mu.Lock();for oldID,oldTask:=range s.scans{if oldTask.status.State!="running"{delete(s.scans,oldID)}};s.scans[id]=task;s.mu.Unlock();s.logger.Info("ACE 实例扫描已开始","scan_id",id,"roots",roots)
+func(s *Service)StartACEScan(roots []string)(string,error){if len(roots)==0{roots=ace.DefaultScanRoots()};if len(roots)==0{return "",fmt.Errorf("没有可扫描的默认目录，请添加自定义目录")};var b [12]byte;if _,e:=rand.Read(b[:]);e!=nil{return "",fmt.Errorf("生成扫描任务编号失败：%w",e)};id:=hex.EncodeToString(b[:]);ctx,cancel:=context.WithCancel(context.Background());task:=&scanTask{status:ACEScanStatus{ID:id,State:"running",Instances:[]ace.Instance{},Issues:[]ace.ScanIssue{}}};s.mu.Lock();for oldID,oldTask:=range s.scans{if oldTask.status.State!="running"{delete(s.scans,oldID)}};s.scans[id]=task;s.mu.Unlock();s.logger.Info("ACE 实例扫描已开始","scan_id",id,"roots",roots)
  go func(){r,e:=ace.ScanContext(ctx,roots,8,func(p ace.ScanProgress){s.mu.Lock();if t,ok:=s.scans[id];ok{t.status.CurrentPath=p.CurrentPath;t.status.ScannedDirectories=p.ScannedDirectories;t.status.FoundCandidates=p.FoundCandidates};s.mu.Unlock()});if e==nil&&(len(r.Issues)==0||len(r.Instances)>0){if persistErr:=s.compareAndPersistInstances(&r.Instances);persistErr!=nil{r.Issues=append(r.Issues,ace.ScanIssue{Path:s.instanceStorePath,Error:persistErr.Error(),Category:"persistence"});s.logger.Error("保存 ACE 实例快照失败","scan_id",id,"path",s.instanceStorePath,"error",persistErr)}};if len(r.Issues)>0{s.logger.Warn("ACE 扫描存在未解决的问题，保留上次成功快照","scan_id",id,"issue_count",len(r.Issues));for _,issue:=range r.Issues{s.logger.Warn("ACE 扫描问题","scan_id",id,"category",issue.Category,"path",issue.Path,"error",issue.Error)}};for _,item:=range r.Instances{if item.SignatureStatus==ace.SignatureUnverified{s.logger.Warn("ACE 文件签名无法验证","scan_id",id,"path",item.Path,"detail",item.SignatureDetail)}else{s.logger.Debug("发现 ACE 候选实例","scan_id",id,"path",item.Path,"version",item.Version,"sha256",item.SHA256,"signature_status",item.SignatureStatus)}};s.mu.Lock();if t,ok:=s.scans[id];ok{t.status.Instances=r.Instances;t.status.Issues=r.Issues;t.status.ScannedDirectories=r.Progress.ScannedDirectories;t.status.FoundCandidates=len(r.Instances);switch{case errors.Is(e,context.Canceled):t.status.State="cancelled";case e!=nil:t.status.State="failed";t.status.Error=e.Error();default:t.status.State="completed"}};s.mu.Unlock();cancel();s.logger.Info("ACE 实例扫描已结束","scan_id",id,"state",scanState(e),"instances",len(r.Instances),"issues",len(r.Issues),"error",e)}();return id,nil}
 func scanState(e error)string{if errors.Is(e,context.Canceled){return "cancelled"};if e!=nil{return "failed"};return "completed"}
-func(s *AppService)GetACEScanStatus(id string)(ACEScanStatus,error){s.mu.RLock();defer s.mu.RUnlock();t,ok:=s.scans[id];if !ok{return ACEScanStatus{},fmt.Errorf("扫描任务不存在或已过期")};return t.status,nil}
-func(s *AppService)CancelACEScan(id string)error{s.mu.RLock();t,ok:=s.scans[id];s.mu.RUnlock();if !ok{return fmt.Errorf("扫描任务不存在或已结束")};t.cancel();s.logger.Info("用户请求取消 ACE 实例扫描","scan_id",id);return nil}
+func(s *Service)GetACEScanStatus(id string)(ACEScanStatus,error){s.mu.RLock();defer s.mu.RUnlock();t,ok:=s.scans[id];if !ok{return ACEScanStatus{},fmt.Errorf("扫描任务不存在或已过期")};return t.status,nil}
+func(s *Service)CancelACEScan(id string)error{s.mu.RLock();t,ok:=s.scans[id];s.mu.RUnlock();if !ok{return fmt.Errorf("扫描任务不存在或已结束")};t.cancel();s.logger.Info("用户请求取消 ACE 实例扫描","scan_id",id);return nil}
 
 // compareAndPersistInstances 将上次成功扫描结果与本次结果比较，并原子保存快照。
-func(s *AppService)compareAndPersistInstances(instances *[]ace.Instance)error{
+func(s *Service)compareAndPersistInstances(instances *[]ace.Instance)error{
  s.instanceMu.Lock()
  defer s.instanceMu.Unlock()
  previous:=map[string]ace.Instance{}
@@ -151,7 +151,7 @@ func(s *AppService)compareAndPersistInstances(instances *[]ace.Instance)error{
 
  
 // StartProcessMonitor 启动 Windows WMI 进程生命周期观察。
-func(s *AppService)StartProcessMonitor()error{
+func(s *Service)StartProcessMonitor()error{
  s.monitorMu.Lock()
  if s.processMonitor!=nil{s.monitorMu.Unlock();return fmt.Errorf("进程监控已经启动")}
  s.monitorStatus=ProcessMonitorStatus{State:"starting",StartedAt:time.Now().UTC().Format(time.RFC3339Nano),Events:[]processwatch.Event{},ActiveProcesses:[]processwatch.Event{}}
@@ -181,7 +181,7 @@ func(s *AppService)StartProcessMonitor()error{
 }
 
 // GetProcessMonitorStatus 返回监听状态和最近的进程事件。
-func(s *AppService)GetProcessMonitorStatus()ProcessMonitorStatus{
+func(s *Service)GetProcessMonitorStatus()ProcessMonitorStatus{
  s.monitorMu.RLock();defer s.monitorMu.RUnlock()
  status:=s.monitorStatus
  status.Events=append([]processwatch.Event(nil),s.monitorStatus.Events...)
@@ -190,7 +190,7 @@ func(s *AppService)GetProcessMonitorStatus()ProcessMonitorStatus{
 }
 
 // StopProcessMonitor 停止监听并等待隐藏的 PowerShell 订阅进程退出。
-func(s *AppService)StopProcessMonitor()error{
+func(s *Service)StopProcessMonitor()error{
  s.monitorMu.Lock();monitor:=s.processMonitor
  if monitor==nil{s.monitorStatus.State="stopped";s.monitorStatus.ActiveProcesses=[]processwatch.Event{};s.monitorMu.Unlock();return nil}
  s.monitorStatus.State="stopping";s.monitorMu.Unlock()
@@ -201,7 +201,7 @@ func(s *AppService)StopProcessMonitor()error{
 }
 
 // Close 在桌面应用退出时停止所有后台任务。
-func(s *AppService)Close(){
+func(s *Service)Close(){
  s.mu.Lock();for _,task:=range s.scans{task.cancel()};s.mu.Unlock()
  if err:=s.StopProcessMonitor();err!=nil{s.logger.Error("关闭进程监控失败","error",err)}
  s.logger.Info("保留已保存的 ACE 进程优先级策略；应用退出时不会恢复系统优先级")
@@ -234,7 +234,7 @@ func applyProcessEvent(status *ProcessMonitorStatus,event processwatch.Event){
 
 
 // cleanupExitedPriorityRecord 清理已退出进程的持久化优先级恢复记录，不触发 UAC。
-func(s *AppService)cleanupExitedPriorityRecord(event processwatch.Event){
+func(s *Service)cleanupExitedPriorityRecord(event processwatch.Event){
  stoppedAt,err:=time.Parse(time.RFC3339Nano,event.Timestamp)
  if err!=nil{return}
  s.monitorMu.RLock()
@@ -261,7 +261,7 @@ func(s *AppService)cleanupExitedPriorityRecord(event processwatch.Event){
 }
 
 // SetACEInstanceVerification 记录用户对指定文件实例的人工核验状态；这不代表官方认证。
-func(s *AppService)SetACEInstanceVerification(path string,verified bool)error{
+func(s *Service)SetACEInstanceVerification(path string,verified bool)error{
  s.instanceMu.Lock()
  defer s.instanceMu.Unlock()
  data,err:=os.ReadFile(s.instanceStorePath)
@@ -312,7 +312,7 @@ type ACEProcessPriority struct {
  Error string `json:"error"`
 }
 
-func(s *AppService)removeConfirmedExitedProcess(target processwatch.Event) {
+func(s *Service)removeConfirmedExitedProcess(target processwatch.Event) {
  s.monitorMu.Lock()
  found := false
  for _, active := range s.monitorStatus.ActiveProcesses {
@@ -337,7 +337,7 @@ func(s *AppService)removeConfirmedExitedProcess(target processwatch.Event) {
 }
 
 // GetACEProcessPriorities returns only current ACE process priority states; it does not collect performance data.
-func(s *AppService)GetACEProcessPriorities()([]ACEProcessPriority,error){
+func(s *Service)GetACEProcessPriorities()([]ACEProcessPriority,error){
  s.monitorMu.RLock()
  if s.monitorStatus.State!="running" { s.monitorMu.RUnlock(); return nil,fmt.Errorf("请先启动进程监控") }
  active:=append([]processwatch.Event(nil),s.monitorStatus.ActiveProcesses...)
@@ -364,7 +364,7 @@ func(s *AppService)GetACEProcessPriorities()([]ACEProcessPriority,error){
  return results,nil
 }
 
-func(s *AppService)persistPriorityRecordsLocked()error{
+func(s *Service)persistPriorityRecordsLocked()error{
  data,err:=json.MarshalIndent(s.priorityRestore,"","  ")
  if err!=nil{return fmt.Errorf("编码优先级恢复记录失败: %w",err)}
  tmp:=s.priorityRestorePath+".tmp"
@@ -375,17 +375,17 @@ func(s *AppService)persistPriorityRecordsLocked()error{
 
 // priorityPolicyKey 使用完整映像路径作为持久策略键，避免 PID 重启变化导致设置丢失。
 func priorityPolicyKey(path string)string{return strings.ToLower(filepath.Clean(strings.TrimSpace(path)))}
-func(s *AppService)persistPriorityPoliciesLocked()error{
+func(s *Service)persistPriorityPoliciesLocked()error{
  data,err:=json.MarshalIndent(s.priorityPolicies,"","  ");if err!=nil{return fmt.Errorf("编码持久化优先级设置失败: %w",err)}
  tmp:=s.priorityPolicyPath+".tmp";if err=os.WriteFile(tmp,data,0600);err!=nil{return fmt.Errorf("写入持久化优先级设置失败: %w",err)}
  if err=os.Rename(tmp,s.priorityPolicyPath);err!=nil{_ = os.Remove(tmp);return fmt.Errorf("保存持久化优先级设置失败: %w",err)};return nil
 }
-func(s *AppService)restorePersistedPriorityPolicies()error{
+func(s *Service)restorePersistedPriorityPolicies()error{
  data,err:=os.ReadFile(s.priorityPolicyPath);if errors.Is(err,os.ErrNotExist){return nil};if err!=nil{return err}
  if err=json.Unmarshal(data,&s.priorityPolicies);err!=nil{return fmt.Errorf("解析持久化优先级设置失败: %w",err)}
  if s.priorityPolicies==nil{s.priorityPolicies=map[string]priorityPolicyRecord{}};return nil
 }
-func(s *AppService)applyPersistedPriorityPolicy(event processwatch.Event){
+func(s *Service)applyPersistedPriorityPolicy(event processwatch.Event){
  if !strings.EqualFold(event.ProcessName,"SGuard64.exe")||event.ProcessID==0||strings.TrimSpace(event.ExecutablePath)==""{return}
  key:=priorityPolicyKey(event.ExecutablePath);s.priorityMu.Lock();defer s.priorityMu.Unlock()
  policy,ok:=s.priorityPolicies[key];if !ok||policy.PriorityClass!=priority.PriorityIdle{return}
@@ -401,7 +401,7 @@ func(s *AppService)applyPersistedPriorityPolicy(event processwatch.Event){
  s.logger.Info("已自动重新应用持久化 ACE 进程优先级","pid",event.ProcessID,"path",event.ExecutablePath,"priority",policy.PriorityClass)
 }
 // ApplyACEProcessPriority 仅对监控中确认的 ACE 进程应用低（IDLE）优先级，并先持久化原值以便恢复。
-func(s *AppService)ApplyACEProcessPriority(pid uint32)error{
+func(s *Service)ApplyACEProcessPriority(pid uint32)error{
  s.monitorMu.RLock()
  allowed:=s.monitorStatus.State=="running"
  var target processwatch.Event
@@ -434,11 +434,11 @@ func(s *AppService)ApplyACEProcessPriority(pid uint32)error{
 }
 
 // restorePriorityLocked 只在进程身份未变且当前值仍是本工具设置值时恢复，避免覆盖其他程序的后续修改。
-func(s *AppService)restorePriorityLocked(pid uint32)error{
+func(s *Service)restorePriorityLocked(pid uint32)error{
 	return s.restorePriorityLockedWithMode(pid, false)
 }
 
-func(s *AppService)restorePriorityLockedWithMode(pid uint32, noPrompt bool)error{
+func(s *Service)restorePriorityLockedWithMode(pid uint32, noPrompt bool)error{
 	record,ok:=s.priorityRestore[pid]
 	if !ok{return nil}
 	var state priority.PriorityState
@@ -472,7 +472,7 @@ func(s *AppService)restorePriorityLockedWithMode(pid uint32, noPrompt bool)error
 }
 
 
-func(s *AppService)RestoreACEProcessPriority(pid uint32)error{
+func(s *Service)RestoreACEProcessPriority(pid uint32)error{
  s.priorityMu.Lock();defer s.priorityMu.Unlock()
  record,ok:=s.priorityRestore[pid];if !ok{return fmt.Errorf("没有可恢复的 ACE Manager 优先级记录")}
  if err:=s.restorePriorityLocked(pid);err!=nil{return err}
@@ -481,7 +481,7 @@ func(s *AppService)RestoreACEProcessPriority(pid uint32)error{
  s.logger.Info("已恢复原优先级并取消该 ACE 实例的重启后自动应用策略","path",record.ExecutablePath);return nil
 }
 
-func(s *AppService)restoreAllACEProcessPriorities()error{
+func(s *Service)restoreAllACEProcessPriorities()error{
  s.priorityMu.Lock()
  defer s.priorityMu.Unlock()
  var firstErr error
@@ -489,7 +489,7 @@ func(s *AppService)restoreAllACEProcessPriorities()error{
  return firstErr
 }
 
-func(s *AppService)restorePersistedPriorities()error{
+func(s *Service)restorePersistedPriorities()error{
  s.priorityMu.Lock()
  defer s.priorityMu.Unlock()
  data,err:=os.ReadFile(s.priorityRestorePath)
@@ -503,7 +503,7 @@ func(s *AppService)restorePersistedPriorities()error{
 
 
 // requireManuallyVerifiedACEInstance 确认进程映像路径属于用户人工核验过且哈希仍一致的 ACE 实例。
-func(s *AppService)requireManuallyVerifiedACEInstance(path string)error{
+func(s *Service)requireManuallyVerifiedACEInstance(path string)error{
  s.instanceMu.Lock()
  defer s.instanceMu.Unlock()
  data,err:=os.ReadFile(s.instanceStorePath)
@@ -531,3 +531,6 @@ func(s *AppService)requireManuallyVerifiedACEInstance(path string)error{
  }
  return fmt.Errorf("进程映像路径不属于最近一次成功扫描的 ACE 候选实例")
 }
+
+// SetMinimizeToTrayChanged registers the desktop window behavior callback.
+func (s *Service) SetMinimizeToTrayChanged(callback func(bool)) { s.mu.Lock(); s.minimizeToTrayChanged = callback; s.mu.Unlock() }

@@ -1,4 +1,4 @@
-package main
+package app
 
 import (
 	"os"
@@ -13,12 +13,12 @@ import (
 	"github.com/dongguo4812/ACE-Manager/internal/processwatch"
 )
 
-func newPersistenceTestService(t *testing.T) (*AppService, func()) {
+func newPersistenceTestService(t *testing.T) (*Service, func()) {
 	t.Helper()
 	root := t.TempDir()
 	logger, err := logging.New(filepath.Join(root, "logs"), 30)
 	if err != nil { t.Fatalf("create logger: %v", err) }
-	service := &AppService{logger: logger, instanceStorePath: filepath.Join(root, "ace-instances.json"), priorityRestorePath: filepath.Join(root, "priority-restore.json"), priorityRestore: map[uint32]priorityRestoreRecord{}}
+	service := &Service{logger: logger, instanceStorePath: filepath.Join(root, "ace-instances.json"), priorityRestorePath: filepath.Join(root, "priority-restore.json"), priorityRestore: map[uint32]priorityRestoreRecord{}}
 	return service, func() { _ = logger.Close() }
 }
 
