@@ -13,7 +13,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dongguo4812/ACE-Manager/internal/logging"
 )
 
 type updateTask struct {
@@ -41,11 +40,16 @@ func RunUpdateHelper(taskPath string) error {
 	task.TempDir, err = filepath.Abs(task.TempDir); if err != nil { return err }
 	if task.PID <= 0 || task.PackageType != "portable" && task.PackageType != "installer" || task.TargetVersion == "" { return errors.New("更新任务参数无效") }
 	if !pathWithin(task.Root, task.Exe) || !pathWithin(task.TempDir, task.Package) { return errors.New("更新任务路径越界") }
-	fileLogger, logErr := logging.New(filepath.Join(task.Root, "logs"), 30)
+	logDirectory := filepath.Join(task.Root, "logs")
+	if err := os.MkdirAll(logDirectory, 0o700); err != nil {
+		slog.Default().Error("无法创建统一日志目录", "error", err)
+	}
+	logPath := filepath.Join(logDirectory, "ACE-Manager-"+time.Now().Format("2006-01-02")+".log")
+	logFile, logErr := os.OpenFile(logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	var logger updateLogger
 	if logErr == nil {
-		logger = fileLogger
-		defer fileLogger.Close()
+		logger = slog.New(slog.NewTextHandler(logFile, nil))
+		defer logFile.Close()
 	} else {
 		logger = slog.Default()
 		logger.Error("无法打开统一日志文件，更新辅助进程将使用备用日志输出", "error", logErr)
@@ -65,8 +69,6 @@ func RunUpdateHelper(taskPath string) error {
 
 func updateFailure(task updateTask, logger updateLogger, cause error) error {
 	logger.Error("update failed", "error", cause)
-	failureDir := filepath.Join(task.Root,"logs")
-	if err := os.MkdirAll(failureDir,0700); err == nil { _ = os.WriteFile(filepath.Join(failureDir,"update-failed.txt"),[]byte(cause.Error()),0600) }
 	if _, err := os.Stat(task.Exe); err == nil { _ = startUpdatedApplication(task.Exe) }
 	return cause
 }
