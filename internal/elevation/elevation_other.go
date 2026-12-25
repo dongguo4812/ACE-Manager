@@ -15,7 +15,6 @@ func RunHelperMode() error { return nil }
 func StartProcessMonitor(context.Context, func(processwatch.Event), func(error)) (func(), error) {
 	return nil, fmt.Errorf("当前平台不支持管理员 WMI 辅助进程")
 }
-func CapturePerformance(uint32) (perfmeasure.Sample, error) { return perfmeasure.Sample{}, fmt.Errorf("当前平台不支持管理员进程性能采样") }
 func ReadPriority(uint32) (perfmeasure.PriorityState, error) {
 	return perfmeasure.PriorityState{}, fmt.Errorf("当前平台不支持管理员进程优先级读取")
 }
