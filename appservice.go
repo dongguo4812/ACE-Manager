@@ -1,5 +1,6 @@
 package main
-import("context";"crypto/rand";"crypto/sha256";"encoding/hex";"encoding/json";"errors";"fmt";"io";"os";"path/filepath";"strings";"sync";"time";"github.com/dongguo4812/ACE-Manager/internal/ace";"github.com/dongguo4812/ACE-Manager/internal/elevation";"github.com/dongguo4812/ACE-Manager/internal/logging";"github.com/dongguo4812/ACE-Manager/internal/processwatch";"github.com/dongguo4812/ACE-Manager/internal/perfmeasure")
+import("context";"crypto/rand";"crypto/sha256";"encoding/hex";"encoding/json";"errors";"fmt";"io";"net/http";"os";"path/filepath";"strconv";"strings";"sync";"time";"github.com/dongguo4812/ACE-Manager/internal/ace";"github.com/dongguo4812/ACE-Manager/internal/elevation";"github.com/dongguo4812/ACE-Manager/internal/logging";"github.com/dongguo4812/ACE-Manager/internal/processwatch";"github.com/dongguo4812/ACE-Manager/internal/perfmeasure")
+type UpdateInfo struct{CurrentVersion string `json:"currentVersion"`;HasRelease bool `json:"hasRelease"`;LatestVersion string `json:"latestVersion"`;ReleaseName string `json:"releaseName"`;ReleaseNotes string `json:"releaseNotes"`;ReleaseURL string `json:"releaseUrl"`;PublishedAt string `json:"publishedAt"`;UpdateAvailable bool `json:"updateAvailable"`}
 type LogSettings struct{RetentionDays int `json:"retentionDays"`;LogDirectory string `json:"logDirectory"`;AutoStartMonitor bool `json:"autoStartMonitor"`;LaunchAtLogin bool `json:"launchAtLogin"`;MinimizeToTray bool `json:"minimizeToTray"`}
 type appSettings struct{LogRetentionDays int `json:"logRetentionDays"`;AutoStartMonitor bool `json:"autoStartMonitor"`;LaunchAtLogin bool `json:"launchAtLogin"`;MinimizeToTray bool `json:"minimizeToTray"`}
 type ACEScanStatus struct{ID string `json:"id"`;State string `json:"state"`;CurrentPath string `json:"currentPath"`;ScannedDirectories int `json:"scannedDirectories"`;FoundCandidates int `json:"foundCandidates"`;Instances []ace.Instance `json:"instances"`;Issues []ace.ScanIssue `json:"issues"`;Error string `json:"error"`}
@@ -9,6 +10,58 @@ type priorityPolicyRecord struct{ExecutablePath string `json:"executablePath"`;P
 type ProcessMonitorStatus struct{State string `json:"state"`;StartedAt string `json:"startedAt"`;Events []processwatch.Event `json:"events"`;ActiveProcesses []processwatch.Event `json:"activeProcesses"`;Error string `json:"error"`}
 type AppService struct{mu sync.RWMutex;instanceMu sync.Mutex;monitorMu sync.RWMutex;priorityMu sync.Mutex;logger *logging.Logger;settings appSettings;settingsPath string;instanceStorePath string;priorityRestorePath string;priorityPolicyPath string;priorityRestore map[uint32]priorityRestoreRecord;priorityPolicies map[string]priorityPolicyRecord;scans map[string]*scanTask;processMonitor func();minimizeToTrayChanged func(bool);monitorStatus ProcessMonitorStatus}
 func newAppService(logger *logging.Logger,appDir string)(*AppService,error){if e:=os.MkdirAll(appDir,0700);e!=nil{return nil,fmt.Errorf("create application data directory: %w",e)};p:=filepath.Join(appDir,"settings.json");settings:=appSettings{LogRetentionDays:30};data,e:=os.ReadFile(p);switch{case e==nil:if x:=json.Unmarshal(data,&settings);x!=nil{logger.Warn("settings file is invalid; defaults will be used","path",p,"error",x);settings=appSettings{LogRetentionDays:30}};case errors.Is(e,os.ErrNotExist):logger.Info("settings file not found; using defaults","path",p);default:return nil,fmt.Errorf("read application settings: %w",e)};if settings.LogRetentionDays<0||settings.LogRetentionDays>3650{logger.Warn("configured log retention is out of range; resetting to default","value",settings.LogRetentionDays);settings.LogRetentionDays=30};if e:=logger.SetRetentionDays(settings.LogRetentionDays);e!=nil{return nil,fmt.Errorf("apply log retention setting: %w",e)};service:=&AppService{logger:logger,settings:settings,settingsPath:p,instanceStorePath:filepath.Join(appDir,"ace-instances.json"),priorityRestorePath:filepath.Join(appDir,"priority-restore.json"),priorityPolicyPath:filepath.Join(appDir,"priority-policies.json"),priorityRestore:map[uint32]priorityRestoreRecord{},priorityPolicies:map[string]priorityPolicyRecord{},scans:map[string]*scanTask{},monitorStatus:ProcessMonitorStatus{State:"stopped",Events:[]processwatch.Event{},ActiveProcesses:[]processwatch.Event{}}};if restoreErr:=service.restorePersistedPriorities();restoreErr!=nil{logger.Warn("读取上次进程优先级记录失败","error",restoreErr)};if policyErr:=service.restorePersistedPriorityPolicies();policyErr!=nil{logger.Warn("读取持久化进程优先级设置失败","error",policyErr)};return service,nil}
+// GetAppVersion 返回当前桌面程序版本。
+func(s *AppService)GetAppVersion()string{return appVersion}
+
+// CheckForUpdates 从 GitHub Releases 查询最新正式版本；不下载或替换本地程序。
+func(s *AppService)CheckForUpdates()(UpdateInfo,error){
+ info:=UpdateInfo{CurrentVersion:appVersion}
+ ctx,cancel:=context.WithTimeout(context.Background(),12*time.Second);defer cancel()
+ req,err:=http.NewRequestWithContext(ctx,http.MethodGet,"https://api.github.com/repos/dongguo4812/ACE-Manager/releases/latest",nil)
+ if err!=nil{return info,fmt.Errorf("创建版本检查请求失败: %w",err)}
+ req.Header.Set("Accept","application/vnd.github+json")
+ req.Header.Set("User-Agent","ACE-Manager-Version-Checker")
+ req.Header.Set("X-GitHub-Api-Version","2022-11-28")
+ resp,err:=(&http.Client{Timeout:12*time.Second}).Do(req)
+ if err!=nil{return info,fmt.Errorf("连接 GitHub 检查更新失败: %w",err)}
+ defer resp.Body.Close()
+ if resp.StatusCode==http.StatusNotFound{return info,nil}
+ if resp.StatusCode!=http.StatusOK{return info,fmt.Errorf("GitHub 版本服务返回 HTTP %d",resp.StatusCode)}
+ var release struct{TagName string `json:"tag_name"`;Name string `json:"name"`;Body string `json:"body"`;HTMLURL string `json:"html_url"`;PublishedAt string `json:"published_at"`;Draft bool `json:"draft"`;Prerelease bool `json:"prerelease"`}
+ if err:=json.NewDecoder(io.LimitReader(resp.Body,2<<20)).Decode(&release);err!=nil{return info,fmt.Errorf("解析 GitHub 版本信息失败: %w",err)}
+ if release.Draft||release.Prerelease||strings.TrimSpace(release.TagName)==""{return info,nil}
+ info.HasRelease=true
+ info.LatestVersion=strings.TrimSpace(release.TagName)
+ info.ReleaseName=release.Name
+ if info.ReleaseName==""{info.ReleaseName=info.LatestVersion}
+ info.ReleaseNotes=release.Body
+ if len(info.ReleaseNotes)>12000{info.ReleaseNotes=info.ReleaseNotes[:12000]+"\n\n（更新说明过长，已截断）"}
+ info.ReleaseURL=release.HTMLURL
+ info.PublishedAt=release.PublishedAt
+ info.UpdateAvailable=compareAppVersions(info.LatestVersion,appVersion)>0
+ s.logger.Info("版本检查完成","current_version",appVersion,"latest_version",info.LatestVersion,"update_available",info.UpdateAvailable)
+ return info,nil
+}
+
+func compareAppVersions(left,right string)int{
+ parse:=func(value string)([]int,string,bool){
+  value=strings.TrimSpace(strings.TrimPrefix(value,"v"))
+  value=strings.SplitN(value,"+",2)[0]
+  core,pre,hasPre:=strings.Cut(value,"-")
+  parts:=strings.Split(core,".")
+  if len(parts)==0||len(parts)>3{return nil,"",false}
+  nums:=make([]int,3)
+  for i,part:=range parts{n,err:=strconv.Atoi(part);if err!=nil||n<0{return nil,"",false};nums[i]=n}
+  if !hasPre{pre=""}
+  return nums,pre,true
+ }
+ a,ap,aok:=parse(left);b,bp,bok:=parse(right)
+ if !aok||!bok{if left>right{return 1};if left<right{return -1};return 0}
+ for i:=range a{if a[i]>b[i]{return 1};if a[i]<b[i]{return -1}}
+ if ap==""&&bp!=""{return 1};if ap!=""&&bp==""{return -1}
+ if ap>bp{return 1};if ap<bp{return -1};return 0
+}
+
 func(s *AppService)GetLogSettings()LogSettings{s.mu.RLock();defer s.mu.RUnlock();return LogSettings{RetentionDays:s.settings.LogRetentionDays,LogDirectory:s.logger.LogDir(),AutoStartMonitor:s.settings.AutoStartMonitor,LaunchAtLogin:s.settings.LaunchAtLogin,MinimizeToTray:s.settings.MinimizeToTray}}
 func(s *AppService)SetLogRetentionDays(days int)error{if days<0||days>3650{return fmt.Errorf("log retention must be between 0 and 3650 days")};s.mu.Lock();defer s.mu.Unlock();next:=s.settings;next.LogRetentionDays=days;data,e:=json.MarshalIndent(next,"","  ");if e!=nil{return fmt.Errorf("encode application settings: %w",e)};tmp:=s.settingsPath+".tmp";if e=os.WriteFile(tmp,data,0600);e!=nil{return fmt.Errorf("write temporary settings file: %w",e)};if e=os.Rename(tmp,s.settingsPath);e!=nil{_ = os.Remove(tmp);return fmt.Errorf("replace application settings: %w",e)};if e=s.logger.SetRetentionDays(days);e!=nil{s.logger.Error("apply new log retention setting","days",days,"error",e);return fmt.Errorf("apply log retention: %w",e)};s.settings=next;s.logger.Info("log retention setting updated","retention_days",days);return nil}
 
