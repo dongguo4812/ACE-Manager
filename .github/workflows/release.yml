@@ -4,6 +4,12 @@ on:
   push:
     tags:
       - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "要构建并发布的版本 Tag（例如 v0.1.0）"
+        required: true
+        type: string
 
 permissions:
   contents: write
@@ -16,9 +22,13 @@ jobs:
   release-windows-x64:
     name: Build and publish Windows x64
     runs-on: windows-latest
+    env:
+      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
     steps:
-      - name: Check out tagged source
+      - name: Check out release source
         uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
 
       - name: Set up Go
         uses: actions/setup-go@v5
@@ -64,7 +74,7 @@ jobs:
         env:
           CGO_ENABLED: "0"
         run: |
-          $version = $env:GITHUB_REF_NAME -replace '^v', ''
+          $version = $env:RELEASE_TAG -replace '^v', ''
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           $ldflags = "-H windowsgui -s -w -X main.appVersion=$version"
           go build -trimpath -buildvcs=false -ldflags "$ldflags" -o dist/ACE-Manager.exe .
@@ -77,7 +87,7 @@ jobs:
       - name: Package portable ZIP and build installer
         shell: powershell
         run: |
-          $version = $env:GITHUB_REF_NAME -replace '^v', ''
+          $version = $env:RELEASE_TAG -replace '^v', ''
           $stage = Join-Path $PWD "dist/package"
           New-Item -ItemType Directory -Force -Path $stage | Out-Null
           Copy-Item "dist/ACE-Manager.exe" $stage
@@ -102,7 +112,7 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          name: ACE Manager ${{ github.ref_name }}
+          name: ACE Manager ${{ env.RELEASE_TAG }}
           generate_release_notes: true
           make_latest: true
           files: |
