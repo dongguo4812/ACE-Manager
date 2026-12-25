@@ -33,8 +33,8 @@ Name: "desktopicon"; Description: "Create a &desktop shortcut"; GroupDescription
 
 [Dirs]
 ; The app runs without elevation. Grant the current user write access only to runtime data directories.
-Name: "{app}\\config"; Permissions: users-modify
-Name: "{app}\\logs"; Permissions: users-modify
+Name: "{app}\config"; Permissions: users-modify
+Name: "{app}\logs"; Permissions: users-modify
 
 [Files]
 Source: "..\dist\ACE-Manager.exe"; DestDir: "{app}"; Flags: ignoreversion
