@@ -59,7 +59,8 @@ var targetProcessNames = map[string]struct{}{
 	"leagueclient.exe": {},
 	"leagueclientux.exe": {},
 	"league of legends.exe": {},
-	"tftclient-win64-shipping.exe": {},
+	"tfttencentclient-win64-shipping.exe": {},
+	"tfttencentclient.exe": {},
 	"sguard64.exe": {},
 	"sguardsvc64.exe": {},
 }
