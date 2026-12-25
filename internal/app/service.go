@@ -96,7 +96,9 @@ type Service struct {
 	priorityRestore map[uint32]priorityRestoreRecord
 	priorityPolicies map[string]priorityPolicyRecord
 	scans map[string]*scanTask
+	//wails:internal
 	processMonitor func()
+	//wails:internal
 	minimizeToTrayChanged func(bool)
 	monitorStatus ProcessMonitorStatus
 }
