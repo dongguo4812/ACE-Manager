@@ -19,7 +19,7 @@ var assets embed.FS
 //go:embed build/appicon.png
 var trayIcon []byte
 
-const appVersion = "0.1.0-dev"
+const appVersion = "0.1.0"
 
 func main() {
 	if elevation.IsHelperMode() {
