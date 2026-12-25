@@ -29,6 +29,48 @@ function Get-CommandPath([string]$Name) {
     return $null
 }
 
+function Refresh-ProcessPath {
+    $MachinePath = [Environment]::GetEnvironmentVariable("Path", "Machine")
+    $UserPath = [Environment]::GetEnvironmentVariable("Path", "User")
+    $env:PATH = (@($MachinePath, $UserPath, $env:PATH) -join ";")
+    $env:PATH = (($env:PATH -split ";" | Where-Object { $_ } | Select-Object -Unique) -join ";")
+}
+
+function Ensure-SystemPrerequisites {
+    Refresh-ProcessPath
+
+    $Missing = @()
+    if (-not (Get-Command "go.exe" -ErrorAction SilentlyContinue) -and
+        -not (Get-Command "go" -ErrorAction SilentlyContinue)) {
+        $Missing += @{ Id = "GoLang.Go"; Name = "Go" }
+    }
+    if (-not (Get-Command "node.exe" -ErrorAction SilentlyContinue) -and
+        -not (Get-Command "node" -ErrorAction SilentlyContinue)) {
+        $Missing += @{ Id = "OpenJS.NodeJS.LTS"; Name = "Node.js LTS" }
+    }
+
+    if ($Missing.Count -eq 0) {
+        Write-Step "检测到 Go 和 Node.js，跳过系统环境安装。"
+        return
+    }
+
+    $Winget = Get-Command "winget.exe" -ErrorAction SilentlyContinue
+    if (-not $Winget) { $Winget = Get-Command "winget" -ErrorAction SilentlyContinue }
+    if (-not $Winget) {
+        throw "缺少 Go/Node.js，且系统未找到 winget。请先安装 Windows 应用安装程序（App Installer），再重新双击本脚本。"
+    }
+
+    foreach ($Item in $Missing) {
+        Write-Step "正在通过 winget 安装缺失组件：$($Item.Name)"
+        & $Winget.Source install --id $Item.Id --exact --silent --accept-package-agreements --accept-source-agreements
+        if ($LASTEXITCODE -ne 0) {
+            throw "安装 $($Item.Name) 失败（退出码 $LASTEXITCODE）。请检查网络或 winget 源后重试。"
+        }
+    }
+
+    Refresh-ProcessPath
+}
+
 function Resolve-SystemToolchain {
     $GoCommand = Get-Command "go.exe" -ErrorAction SilentlyContinue
     if (-not $GoCommand) { $GoCommand = Get-Command "go" -ErrorAction SilentlyContinue }
@@ -87,6 +129,7 @@ try {
     }
 
     New-Item -ItemType Directory -Force -Path $ToolsRoot, $BinRoot | Out-Null
+    Ensure-SystemPrerequisites
     Resolve-SystemToolchain
 
     $env:PATH = $BinRoot + ";" + $env:PATH
