@@ -47,7 +47,7 @@
 
 ## 当前结论
 
-1. 本项目采用明确的单游戏路径策略：监测到 `RiotClientServices.exe` 启动/当前存在时，尝试启动 `D:\\WeGameApps\\英雄联盟（含经典模式）\\Game\\AntiCheatExpert\\SGuard\\x64\\SGuard64.exe`。
+1. 本项目采用明确的单游戏路径策略：监测到 `RiotClientServices.exe` 启动/当前存在时，尝试启动 `D:\WeGameApps\英雄联盟（含经典模式）\Game\AntiCheatExpert\SGuard\x64\SGuard64.exe`。
 2. 自动启动目标固定在管理员 Helper 内，不接受前端传入任意可执行文件；使用监控已经建立的管理员 Helper，不为每次触发重复请求 UAC。
 3. 同一 Riot 客户端会话只尝试一次；监控快照确认目标路径 ACE 已运行时跳过。目标文件不存在、无法启动或已在运行都会产生诊断记录。
 4. 启动请求成功仅代表 Windows 接受了进程创建请求，不证明 `SGuardSvc64.exe` 已运行、驱动已加载或 ACE 初始化成功。
