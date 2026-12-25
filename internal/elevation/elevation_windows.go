@@ -172,7 +172,7 @@ func launchGameACE() error {
 	cmd := exec.Command(gameACEExecutable)
 	cmd.Dir = filepath.Dir(gameACEExecutable)
 	if err := cmd.Start(); err != nil { return fmt.Errorf("创建 ACE 进程失败: %w", err) }
-	if err := cmd.Process.Release(); err != nil { return fmt.Errorf("释放 ACE 进程句柄失败: %w", err) }
+	_ = cmd.Process.Release()
 	return nil
 }
 
