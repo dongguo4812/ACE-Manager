@@ -31,6 +31,11 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 [Tasks]
 Name: "desktopicon"; Description: "Create a &desktop shortcut"; GroupDescription: "Additional shortcuts:"; Flags: unchecked
 
+[Dirs]
+; The app runs without elevation. Grant the current user write access only to runtime data directories.
+Name: "{app}\\config"; Permissions: users-modify
+Name: "{app}\\logs"; Permissions: users-modify
+
 [Files]
 Source: "..\dist\ACE-Manager.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion
