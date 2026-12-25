@@ -22,6 +22,7 @@ const (
 	th32csSnapProcess = 0x00000002
 	processQueryLimitedInformation = 0x1000
 	wbemTimedOut = uintptr(0x80043001)
+	wbemSTimedOut = uintptr(0x00040004)
 )
 
 var (
@@ -366,5 +367,7 @@ func readWMIUint32(object *ole.IDispatch, name string) uint32 {
 
 func isWBEMTimeout(err error) bool {
 	var oleErr *ole.OleError
-	return errors.As(err, &oleErr) && oleErr.Code() == wbemTimedOut
+	if !errors.As(err, &oleErr) { return false }
+	code := oleErr.Code()
+	return code == wbemTimedOut || code == wbemSTimedOut
 }
