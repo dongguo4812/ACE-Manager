@@ -148,7 +148,7 @@ func (w updateProgressWriter) Write(data []byte) (int, error) {
 }
 
 func detectUpdatePackageType(root string) string {
-	if _, err := os.Stat(filepath.Join(root, ".ace-manager-portable")); err == nil {
+	if _, err := os.Stat(filepath.Join(root, "ACE-Manager.portable")); err == nil {
 		return "portable"
 	}
 	if _, err := os.Stat(filepath.Join(root, ".ace-manager-installed")); err == nil {
