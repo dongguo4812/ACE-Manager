@@ -11,20 +11,10 @@ import (
 
 	"github.com/dongguo4812/ACE-Manager/internal/logging"
 	"github.com/dongguo4812/ACE-Manager/internal/processwatch"
+	"github.com/dongguo4812/ACE-Manager/internal/updater"
 	"github.com/dongguo4812/ACE-Manager/internal/ace"
 )
 
-type UpdateInfo struct {
-	CurrentVersion string `json:"currentVersion"`
-	HasRelease bool `json:"hasRelease"`
-	LatestVersion string `json:"latestVersion"`
-	ReleaseName string `json:"releaseName"`
-	ReleaseNotes string `json:"releaseNotes"`
-	ReleaseURL string `json:"releaseUrl"`
-	PublishedAt string `json:"publishedAt"`
-	UpdateAvailable bool `json:"updateAvailable"`
-	CurrentNewer bool `json:"currentNewer"`
-}
 
 type LogSettings struct {
 	RetentionDays int `json:"retentionDays"`
@@ -83,6 +73,7 @@ type ProcessMonitorStatus struct {
 
 type Service struct {
 	version string
+	updateService *updater.UpdateService
 	mu sync.RWMutex
 	instanceMu sync.Mutex
 	monitorMu sync.RWMutex
@@ -134,7 +125,15 @@ func New(logger *logging.Logger, appDir, version string) (*Service, error) {
 	if err := logger.SetRetentionDays(settings.LogRetentionDays); err != nil {
 		return nil, fmt.Errorf("apply log retention setting: %w", err)
 	}
+	var updateService *updater.UpdateService
+	if executablePath, executableErr := os.Executable(); executableErr == nil {
+		updateService = updater.NewUpdateService(version, executablePath, nil)
+		updater.ConfigureUpdateServiceLogger(updateService, logger)
+	} else {
+		logger.Warn("无法获取程序路径，应用内更新不可用", "error", executableErr)
+	}
 	service := &Service{
+		updateService: updateService,
 		logger: logger,
 		version: version,
 		settings: settings,
