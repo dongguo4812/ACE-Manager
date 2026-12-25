@@ -243,12 +243,24 @@ func consumeProcessEvent(source *ole.IDispatch, kind string, cache map[uint32]Ev
 		return nil
 	}
 
-	previous, ok := cache[pid]
-	if !ok || !strings.EqualFold(previous.ProcessName, name) { return nil }
-	delete(cache, pid)
-	previous.Type = "stop"
-	previous.Timestamp = time.Now().UTC().Format(time.RFC3339Nano)
-	emit(previous)
+	// A stop notification is authoritative for the PID/name reported by WMI.
+	// Do not require a matching cache entry: the cache may have been rebuilt or
+	// reconciled independently, while the app still has this process in its list.
+	stoppedAt := time.Now().UTC().Format(time.RFC3339Nano)
+	stopped := Event{
+		Type: "stop",
+		ProcessName: name,
+		ProcessID: pid,
+		ParentProcessID: parentPID,
+		Timestamp: stoppedAt,
+	}
+	if previous, ok := cache[pid]; ok && strings.EqualFold(previous.ProcessName, name) {
+		delete(cache, pid)
+		stopped = previous
+		stopped.Type = "stop"
+		stopped.Timestamp = stoppedAt
+	}
+	emit(stopped)
 	return nil
 }
 
