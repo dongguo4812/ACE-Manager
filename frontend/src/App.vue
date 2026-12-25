@@ -29,6 +29,8 @@ async function refreshMonitor(){
   }else{
    const active=monitorStatus.value.activeProcesses||[];
    priorityMeasurements.value=priorityMeasurements.value.filter(item=>active.some(p=>p.processId===item.processId&&p.processName.toLowerCase()===item.processName.toLowerCase()));
+   const hasUnloadedACE=active.some(p=>(p.processName.toLowerCase()==="sguard64.exe"||p.processName.toLowerCase()==="sguardsvc64.exe")&&!priorityMeasurements.value.some(item=>item.processId===p.processId));
+   if(activePage.value==="optimizer"&&hasUnloadedACE&&!priorityLoading.value&&!priorityError.value)void refreshPriorities();
   }
   if((monitorStatus.value.state==="stopped"||monitorStatus.value.state==="error")&&monitorPollHandle){clearInterval(monitorPollHandle);monitorPollHandle=undefined}
  }catch(e){monitorStatus.value.error=String(e)}
