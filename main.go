@@ -11,6 +11,7 @@ import (
 	"github.com/dongguo4812/ACE-Manager/internal/elevation"
 	"github.com/dongguo4812/ACE-Manager/internal/logging"
 	"github.com/dongguo4812/ACE-Manager/internal/singleinstance"
+	"github.com/dongguo4812/ACE-Manager/internal/updater"
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
 )
@@ -25,6 +26,14 @@ var trayIcon []byte
 var appVersion = "0.1.0"
 
 func main() {
+	if len(os.Args) == 3 && os.Args[1] == "--apply-update" {
+		if err := updater.RunUpdateHelper(os.Args[2]); err != nil { log.Printf("应用更新失败: %v", err); os.Exit(1) }
+		return
+	}
+	if len(os.Args) == 3 && os.Args[1] == "--write-version" {
+		if err := os.WriteFile(os.Args[2], []byte(appVersion), 0o600); err != nil { os.Exit(2) }
+		return
+	}
 	if elevation.IsHelperMode() {
 		if err := elevation.RunHelperMode(); err != nil {
 			log.Printf("管理员辅助进程退出: %v", err)
@@ -76,6 +85,7 @@ func main() {
 		Services:    []application.Service{application.NewService(service)},
 		Assets:      application.AssetOptions{Handler: application.AssetFileServerFS(assets)},
 	})
+	service.SetUpdateQuitCallback(func() { app.Quit() })
 	window := app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Title: "ACE Manager", Width: 1180, Height: 760,
 		BackgroundColour: application.NewRGB(15, 20, 30),
