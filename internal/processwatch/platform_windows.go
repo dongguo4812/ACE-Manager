@@ -102,14 +102,6 @@ func runNativeWMIMonitor(ctx context.Context, onEvent func(Event), onError func(
 	}
 	defer ole.CoUninitialize()
 
-	startSource, stopSource, err := createProcessEventSources()
-	if err != nil {
-		ready <- err
-		return
-	}
-	defer startSource.Close()
-	defer stopSource.Close()
-
 	cache := make(map[uint32]Event)
 	emit := func(event Event) {
 		if onEvent != nil {
@@ -120,34 +112,83 @@ func runNativeWMIMonitor(ctx context.Context, onEvent func(Event), onError func(
 		emit(Event{Type: "diagnostic", ProcessName: "ACE-WMI", ProcessID: uint32(os.Getpid()), Timestamp: time.Now().UTC().Format(time.RFC3339Nano), Detail: detail})
 	}
 
-	emit(Event{Type: "ready", ProcessName: "ACE-WMI", ProcessID: uint32(os.Getpid()), Timestamp: time.Now().UTC().Format(time.RFC3339Nano)})
-	if err := reconcileProcesses(cache, emit); err != nil {
-		emitDiagnostic("初始进程快照读取失败: " + err.Error())
-	}
-	ready <- nil
-
-	nextReconcile := time.Now().Add(5 * time.Second)
+	initialized := false
 	for ctx.Err() == nil {
-		if err := consumeProcessEvent(startSource.IDispatch, "start", cache, emit); err != nil {
-			if ctx.Err() != nil { return }
-			if !isWBEMTimeout(err) {
-				if onError != nil { onError(fmt.Errorf("读取 WMI 进程启动事件失败: %w", err)) }
+		startSource, stopSource, err := createProcessEventSources()
+		if err != nil {
+			if !initialized {
+				ready <- err
 				return
 			}
-		}
-		if err := consumeProcessEvent(stopSource.IDispatch, "stop", cache, emit); err != nil {
-			if ctx.Err() != nil { return }
-			if !isWBEMTimeout(err) {
-				if onError != nil { onError(fmt.Errorf("读取 WMI 进程退出事件失败: %w", err)) }
+			if onError != nil {
+				onError(fmt.Errorf("重新建立 WMI 进程事件订阅失败: %w", err))
+			}
+			if !waitForMonitorRetry(ctx) {
 				return
 			}
+			continue
 		}
-		if time.Now().After(nextReconcile) {
-			nextReconcile = time.Now().Add(5 * time.Second)
-			if err := reconcileProcesses(cache, emit); err != nil {
-				emitDiagnostic("进程快照校准失败: " + err.Error())
+
+		if err := reconcileProcesses(cache, emit); err != nil {
+			emitDiagnostic("进程快照读取失败: " + err.Error())
+		}
+		if !initialized {
+			emit(Event{Type: "ready", ProcessName: "ACE-WMI", ProcessID: uint32(os.Getpid()), Timestamp: time.Now().UTC().Format(time.RFC3339Nano)})
+			ready <- nil
+			initialized = true
+		}
+
+		nextReconcile := time.Now().Add(5 * time.Second)
+		var watchErr error
+		for ctx.Err() == nil {
+			if err := consumeProcessEvent(startSource.IDispatch, "start", cache, emit); err != nil {
+				if ctx.Err() != nil {
+					break
+				}
+				if !isWBEMTimeout(err) {
+					watchErr = fmt.Errorf("读取 WMI 进程启动事件失败: %w", err)
+					break
+				}
+			}
+			if err := consumeProcessEvent(stopSource.IDispatch, "stop", cache, emit); err != nil {
+				if ctx.Err() != nil {
+					break
+				}
+				if !isWBEMTimeout(err) {
+					watchErr = fmt.Errorf("读取 WMI 进程退出事件失败: %w", err)
+					break
+				}
+			}
+			if time.Now().After(nextReconcile) {
+				nextReconcile = time.Now().Add(5 * time.Second)
+				if err := reconcileProcesses(cache, emit); err != nil {
+					emitDiagnostic("进程快照校准失败: " + err.Error())
+				}
 			}
 		}
+
+		startSource.Close()
+		stopSource.Close()
+		if ctx.Err() != nil {
+			return
+		}
+		if watchErr != nil && onError != nil {
+			onError(watchErr)
+		}
+		if !waitForMonitorRetry(ctx) {
+			return
+		}
+	}
+}
+
+func waitForMonitorRetry(ctx context.Context) bool {
+	timer := time.NewTimer(time.Second)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
 	}
 }
 
