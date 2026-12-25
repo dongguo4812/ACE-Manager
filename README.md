@@ -43,7 +43,7 @@ ACE Manager 是一款面向 Windows 10 及更高版本（x64）的 ACE（AntiChe
 
 项目会复用系统已安装的 Go、Node.js 和 npm，不会重复安装或覆盖它们。
 
-开发环境准备脚本仅供项目开发者使用，可在 PowerShell 中执行 `scripts/setup.ps1`。脚本会复用符合版本要求的系统 Go、Node.js 和 npm；缺少必要环境时可通过 Windows `winget` 安装，并将 Task/Wails 等项目工具放在项目 `.tools` 目录。
+开发环境准备脚本仅供项目开发者使用，可在 PowerShell 中执行 `scripts/development/setup.ps1`。脚本会复用符合版本要求的系统 Go、Node.js 和 npm；缺少必要环境时可通过 Windows `winget` 安装，并将 Task/Wails 等项目工具放在项目 `.tools` 目录。
 
 启动桌面开发环境：
 
