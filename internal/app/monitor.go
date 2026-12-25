@@ -21,6 +21,20 @@ func appendRecentMonitorEvent(status *ProcessMonitorStatus, event processwatch.E
  }
 }
 
+// appendPriorityHistoryEvent 将自动优先级变更写入进程监控事件历史。
+func (s *Service) appendPriorityHistoryEvent(pid uint32, processName, detail string) {
+ event := processwatch.Event{
+  Type: "priority",
+  ProcessName: processName,
+  ProcessID: pid,
+  Timestamp: time.Now().UTC().Format(time.RFC3339Nano),
+  Detail: detail,
+ }
+ s.monitorMu.Lock()
+ appendRecentMonitorEvent(&s.monitorStatus, event)
+ s.monitorMu.Unlock()
+}
+
 // StartProcessMonitor 启动 Windows WMI 进程生命周期观察。
 func(s *Service)StartProcessMonitor()error{
  s.monitorMu.Lock()
@@ -111,6 +125,18 @@ func applyProcessEvent(status *ProcessMonitorStatus,event processwatch.Event){
  }
 }
 
+
+func priorityLabel(value uint32) string {
+ switch value {
+ case priority.PriorityIdle: return "低（IDLE）"
+ case priority.PriorityBelowNormal: return "低于正常（Below Normal）"
+ case priority.PriorityNormal: return "正常（Normal）"
+ case priority.PriorityAboveNormal: return "高于正常（Above Normal）"
+ case priority.PriorityHigh: return "高（High）"
+ case priority.PriorityRealtime: return "实时（Realtime）"
+ default: return fmt.Sprintf("未知（0x%X）", value)
+ }
+}
 
 // syncTFTClientPriority 仅在独立 TFT 游戏进程运行期间降低 LOL 客户端优先级。
 func (s *Service) syncTFTClientPriority() {
@@ -218,6 +244,7 @@ func (s *Service) lowerTFTCompanionClientPriority(clients map[uint32]processwatc
    s.logger.Warn("自动降低 LOL 客户端优先级失败", "pid", pid, "error", err)
    continue
   }
+  s.appendPriorityHistoryEvent(pid, event.ProcessName, fmt.Sprintf("检测到国服云顶之弈进程，已将 LOL 客户端优先级从 %s 调整为低（IDLE）。", priorityLabel(state.PriorityClass)))
   s.logger.Info("检测到 TFT 游戏进程，已将 LOL 客户端调整为低（IDLE）优先级", "pid", pid, "path", state.ExecutablePath, "original_priority", state.PriorityClass, "applied_priority", priority.PriorityIdle)
  }
 }
@@ -263,6 +290,7 @@ func (s *Service) restoreTFTClientPriorities() {
     s.logger.Warn("恢复 LOL 客户端原优先级失败，保留恢复记录以便重试", "pid", pid, "error", err)
     continue
    }
+   s.appendPriorityHistoryEvent(pid, record.ProcessName, fmt.Sprintf("云顶之弈进程已退出，LOL 客户端优先级已从低（IDLE）恢复为 %s。", priorityLabel(record.OriginalPriority)))
    s.logger.Info("已恢复 LOL 客户端原优先级", "pid", pid, "priority", record.OriginalPriority)
   } else {
    s.logger.Warn("跳过 LOL 客户端优先级恢复：当前值已被外部修改", "pid", pid, "current_priority", state.PriorityClass)
