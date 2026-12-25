@@ -19,7 +19,16 @@ import (
 func(s *Service)StartACEScan(roots []string)(string,error){if len(roots)==0{roots=ace.DefaultScanRoots()};if len(roots)==0{return "",fmt.Errorf("没有可扫描的默认目录，请添加自定义目录")};var b [12]byte;if _,e:=rand.Read(b[:]);e!=nil{return "",fmt.Errorf("生成扫描任务编号失败：%w",e)};id:=hex.EncodeToString(b[:]);ctx,cancel:=context.WithCancel(context.Background());task:=&scanTask{status:ACEScanStatus{ID:id,State:"running",Instances:[]ace.Instance{},Issues:[]ace.ScanIssue{}}};s.mu.Lock();for oldID,oldTask:=range s.scans{if oldTask.status.State!="running"{delete(s.scans,oldID)}};s.scans[id]=task;s.mu.Unlock();s.logger.Info("ACE 实例扫描已开始","scan_id",id,"roots",roots)
  go func(){r,e:=ace.ScanContext(ctx,roots,8,func(p ace.ScanProgress){s.mu.Lock();if t,ok:=s.scans[id];ok{t.status.CurrentPath=p.CurrentPath;t.status.ScannedDirectories=p.ScannedDirectories;t.status.FoundCandidates=p.FoundCandidates};s.mu.Unlock()});if e==nil&&(len(r.Issues)==0||len(r.Instances)>0){if persistErr:=s.compareAndPersistInstances(&r.Instances);persistErr!=nil{r.Issues=append(r.Issues,ace.ScanIssue{Path:s.instanceStorePath,Error:persistErr.Error(),Category:"persistence"});s.logger.Error("保存 ACE 实例快照失败","scan_id",id,"path",s.instanceStorePath,"error",persistErr)}};if len(r.Issues)>0{s.logger.Warn("ACE 扫描存在未解决的问题，保留上次成功快照","scan_id",id,"issue_count",len(r.Issues));for _,issue:=range r.Issues{s.logger.Warn("ACE 扫描问题","scan_id",id,"category",issue.Category,"path",issue.Path,"error",issue.Error)}};for _,item:=range r.Instances{if item.SignatureStatus==ace.SignatureUnverified{s.logger.Warn("ACE 文件签名无法验证","scan_id",id,"path",item.Path,"detail",item.SignatureDetail)}else{s.logger.Debug("发现 ACE 候选实例","scan_id",id,"path",item.Path,"version",item.Version,"sha256",item.SHA256,"signature_status",item.SignatureStatus)}};s.mu.Lock();if t,ok:=s.scans[id];ok{t.status.Instances=r.Instances;t.status.Issues=r.Issues;t.status.ScannedDirectories=r.Progress.ScannedDirectories;t.status.FoundCandidates=len(r.Instances);switch{case errors.Is(e,context.Canceled):t.status.State="cancelled";case e!=nil:t.status.State="failed";t.status.Error=e.Error();default:t.status.State="completed"}};s.mu.Unlock();cancel();s.logger.Info("ACE 实例扫描已结束","scan_id",id,"state",scanState(e),"instances",len(r.Instances),"issues",len(r.Issues),"error",e)}();return id,nil}
 func scanState(e error)string{if errors.Is(e,context.Canceled){return "cancelled"};if e!=nil{return "failed"};return "completed"}
-func(s *Service)GetACEScanStatus(id string)(ACEScanStatus,error){s.mu.RLock();defer s.mu.RUnlock();t,ok:=s.scans[id];if !ok{return ACEScanStatus{},fmt.Errorf("扫描任务不存在或已过期")};return t.status,nil}
+func(s *Service)GetACEScanStatus(id string)(ACEScanStatus,error){
+ s.mu.RLock()
+ defer s.mu.RUnlock()
+ t,ok:=s.scans[id]
+ if !ok{return ACEScanStatus{},fmt.Errorf("扫描任务不存在或已过期")}
+ status:=t.status
+ status.Instances=append([]ace.Instance(nil),t.status.Instances...)
+ status.Issues=append([]ace.ScanIssue(nil),t.status.Issues...)
+ return status,nil
+}
 func(s *Service)CancelACEScan(id string)error{s.mu.RLock();t,ok:=s.scans[id];s.mu.RUnlock();if !ok{return fmt.Errorf("扫描任务不存在或已结束")};t.cancel();s.logger.Info("用户请求取消 ACE 实例扫描","scan_id",id);return nil}
 
 // compareAndPersistInstances 将上次成功扫描结果与本次结果比较，并原子保存快照。
