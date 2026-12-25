@@ -62,7 +62,7 @@ func(s *Service)GetProcessMonitorStatus()ProcessMonitorStatus{
  return status
 }
 
-// StopProcessMonitor 停止监听并等待隐藏的 PowerShell 订阅进程退出。
+// StopProcessMonitor 停止 WMI 事件订阅并等待原生监听线程退出。
 func(s *Service)StopProcessMonitor()error{
  s.monitorMu.Lock();monitor:=s.processMonitor
  if monitor==nil{s.monitorStatus.State="stopped";s.monitorStatus.ActiveProcesses=[]processwatch.Event{};s.monitorMu.Unlock();return nil}

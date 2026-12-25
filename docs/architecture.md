@@ -4,35 +4,32 @@
 
 - `main.go`：Wails 桌面程序入口、窗口与系统托盘生命周期，以及前端静态资源嵌入；保持在仓库根目录以满足 Wails 项目入口和 `go:embed` 路径约束。
 - `internal/app/`：桌面应用服务及其测试，负责设置、ACE 扫描与核验、进程监控、优先级策略和版本检查；不承担窗口渲染。
-- `internal/` 下其他目录：按系统能力划分的 ACE 扫描、权限辅助、进程观察、优先级、单实例和日志组件。
+- `internal/ace/`：ACE 候选文件扫描、PE 检查、哈希和签名证据读取。
+- `internal/elevation/`：按需启动并复用管理员 Helper，承载需要提升权限的受限操作。
+- `internal/processwatch/`：桌面应用使用的原生 Go WMI/COM 进程生命周期监听。
+- `internal/monitor/` 与 `scripts/diagnostics/`：独立 CLI 诊断观察器，不参与桌面应用的常驻监控。
+- `internal/priority/`、`internal/autostart/`、`internal/singleinstance/`、`internal/logging/`：分别负责进程优先级、登录自启、单实例和日志。
 - `cmd/ace-manager/`：独立命令行扫描/观察入口。
 - `frontend/`：Vue 与 TypeScript 界面；`build/`：Wails 与构建任务配置；`installer/`：安装器；`scripts/`：开发和构建辅助脚本；`docs/`：项目文档。
 
 根目录只保留 Wails 必需的 `main.go`；应用服务实现与测试归入 `internal/app/`。
 
-## 当前边界
+## 当前实现边界
 
-第一个桌面开发阶段用于建立 Wails 桌面框架、应用服务边界、设置持久化和统一的按日轮换日志。现有命令行扫描器和 WMI 观察器暂时独立运行；只有在明确应用生命周期管理、取消机制和结构化事件处理方式后，才考虑将它们接入桌面应用。
+桌面进程监控在管理员 Helper 内直接使用 Go 的 COM/WMI 接口订阅 `Win32_ProcessStartTrace` 和 `Win32_ProcessStopTrace`，不再为常驻监控启动 PowerShell 子进程。监听只筛选 Riot、League 和 ACE 的七类目标进程；进程映像路径通过 Windows 进程 API 查询，初始快照及定期校准使用 Toolhelp 进程快照。停止监控时释放 WMI 事件源并退出监听线程。
+
+`internal/monitor/` 保留给 `task watch` 使用的独立 CLI 诊断流程，不属于桌面应用常驻监控链路。ACE 文件扫描仍由 `internal/ace/` 实现；签名证据读取仅在扫描发现候选文件时按需执行。
 
 ## 技术决策与参考项目
 
 - **桌面框架：** 使用 Wails v3.2.0 官方 Vue、TypeScript、Vite 模板。Go 负责系统集成和应用服务，Vue 负责界面展示。
+- **进程事件：** 桌面端直接订阅 Windows WMI 进程启动/退出事件，避免为常驻监听额外驻留 PowerShell 运行时。
 - **ACE 行为研究：** LeaguePal 是 Electron + Vue 项目。其进程观察、ACE 路径配置和监控界面可作为参考，但不照搬其中的进程优先级和 CPU 亲和性假设。
 - **启动顺序研究：** game.launcher.iWonder 已归档。其启动脚本及明确提示的 WeGame 兼容性警告仅作为历史证据，不视为当前受支持的实现方案。
-- **现有原型：** cmd/ace-manager 继续作为扫描和进程观察的命令行入口；Wails 桌面应用使用独立的 main.go 入口。
 
 ## 日志设计
 
-日志实现位于 `internal/logging/`，运行时日志文件写入项目运行目录下的 `logs/` 文件夹。日志文件格式、按本地日期命名、保留天数设置和过期清理行为由现有日志模块统一管理；本次目录整理不改变这些行为。
-
-## 计划中的组件
-
-- **应用服务：** 提供设置管理和应用级操作，通过生成的 Wails 绑定向 Vue 暴露接口。
-- **ACE 实例发现：** 扫描候选文件，检查 PE 信息、计算密码学哈希、验证签名者，并基于证据对实例进行分类。
-- **进程观察：** 观察进程启动和退出事件，提供明确的取消、停止和重启行为。
-- **游戏生命周期关联：** 区分 Riot 后台活动与实际游戏启动，并关联真实 ACE 可执行文件路径及服务状态。
-- **启动管理：** 只有在目标机器上验证了受支持的行为后才考虑实现；不得强制接管或干扰现有 ACE。
-- **性能优化：** 以测量结果为依据，提供用户主动选择、可撤销的调度调整，并记录调整前后的状态及恢复方式。
+日志实现位于 `internal/logging/`，运行时日志文件写入项目运行目录下的 `logs/` 文件夹。日志文件格式、按本地日期命名、保留天数设置和过期清理行为由现有日志模块统一管理；目录整理与性能优化不改变这些行为。
 
 ## 安全约束
 
