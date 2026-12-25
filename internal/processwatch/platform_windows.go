@@ -3,267 +3,345 @@
 package processwatch
 
 import (
-	"bufio"
 	"context"
-	"encoding/base64"
-	"encoding/binary"
+	"errors"
 	"fmt"
-	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"time"
+	"runtime"
 	"strings"
+	"sync"
 	"syscall"
+	"time"
+	"unsafe"
+
+	"github.com/go-ole/go-ole"
+	"github.com/go-ole/go-ole/oleutil"
 )
 
-const noWindow = 0x08000000
+const (
+	th32csSnapProcess = 0x00000002
+	processQueryLimitedInformation = 0x1000
+	wbemTimedOut = uintptr(0x80043001)
+)
 
-const watcherScript = `
-$ErrorActionPreference = 'Stop'
-[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
-$startId = 'ACEManager.ProcessStart'
-$stopId = 'ACEManager.ProcessStop'
-$cache = @{}
-$stopFile = $env:ACE_MANAGER_STOP_FILE
-# Subscribe only to the seven process names displayed/managed by ACE Manager.
-# Unfiltered trace subscriptions enqueue every process start/stop on the machine,
-# while the consumer handles one event per second; that backlog grows without bound.
-$targetNames = @('RiotClientServices.exe','RiotClientUx.exe','LeagueClient.exe','LeagueClientUx.exe','League of Legends.exe','SGuard64.exe','SGuardSvc64.exe')
-$targetFilter = ($targetNames | ForEach-Object { "ProcessName = '$_'" }) -join ' OR '
-$processFilter = ($targetNames | ForEach-Object { "Name = '$_'" }) -join ' OR '
-Register-WmiEvent -Query ('SELECT * FROM Win32_ProcessStartTrace WHERE ' + $targetFilter) -SourceIdentifier $startId | Out-Null
-Register-WmiEvent -Query ('SELECT * FROM Win32_ProcessStopTrace WHERE ' + $targetFilter) -SourceIdentifier $stopId | Out-Null
-[pscustomobject]@{ type = 'ready'; processName = 'ACE-WMI'; processId = [uint32]$PID; parentProcessId = [uint32]0; executablePath = ''; timestamp = [DateTime]::UtcNow.ToString('o') } | ConvertTo-Json -Compress | ForEach-Object { [Console]::Out.WriteLine($_) }
-[Console]::Out.Flush()
-# Capture a point-in-time baseline after subscriptions are registered. These records are snapshots, not process-start events.
-try {
-  $current = Get-CimInstance -ClassName Win32_Process -Filter $processFilter -ErrorAction Stop
-  foreach ($proc in $current) {
-    $parentName = ''
-    $parentPath = ''
-    try {
-      $parentProc = Get-CimInstance Win32_Process -Filter ('ProcessId = ' + [uint32]$proc.ParentProcessId) -ErrorAction Stop
-      if ($parentProc.Name) { $parentName = [string]$parentProc.Name }
-      if ($parentProc.ExecutablePath) { $parentPath = [string]$parentProc.ExecutablePath }
-    } catch {}
-    $cache[[uint32]$proc.ProcessId] = @{ Path = [string]$proc.ExecutablePath; ParentPID = [uint32]$proc.ParentProcessId; ParentName = $parentName; ParentPath = $parentPath; ProcessName = [string]$proc.Name }
-    $record = [pscustomobject]@{
-      type = 'snapshot'
-      processName = [string]$proc.Name
-      processId = [uint32]$proc.ProcessId
-      parentProcessId = [uint32]$proc.ParentProcessId
-      parentProcessName = $parentName
-      parentExecutablePath = $parentPath
-      executablePath = [string]$proc.ExecutablePath
-      timestamp = [DateTime]::UtcNow.ToString('o')
-    }
-    [Console]::Out.WriteLine(($record | ConvertTo-Json -Compress))
-  }
-  [Console]::Out.Flush()
-} catch {
-  [pscustomobject]@{ type = 'diagnostic'; processName = 'ACE-WMI'; processId = [uint32]$PID; parentProcessId = [uint32]0; executablePath = ''; detail = ('初始进程快照读取失败: ' + $_.Exception.Message); timestamp = [DateTime]::UtcNow.ToString('o') } | ConvertTo-Json -Compress | ForEach-Object { [Console]::Out.WriteLine($_) }
-  [Console]::Out.Flush()
-}
-$nextReconcile = [DateTime]::UtcNow.AddSeconds(5)
-$reconcileErrorReported = $false
-try {
-  while ($true) {
-    if (Test-Path -LiteralPath $stopFile) { break }
-    $evt = Wait-Event -Timeout 1
-    if ($null -ne $evt) {
-      try {
-        $data = $evt.SourceEventArgs.NewEvent
-        $name = [string]$data.ProcessName
-        if ($name -match '^(RiotClientServices|RiotClientUx|LeagueClient|LeagueClientUx|SGuard64|SGuardSvc64|League of Legends)[.]exe$') {
-          $pidValue = [uint32]$data.ProcessID
-          $kind = if ($evt.SourceIdentifier -eq $startId) { 'start' } else { 'stop' }
-          $path = ''
-          $parentPid = [uint32]$data.ParentProcessID
-          $parentName = ''
-          $parentPath = ''
-          $shouldEmit = $true
-          if ($kind -eq 'start') {
-            try {
-              $proc = Get-CimInstance Win32_Process -Filter ('ProcessId = ' + $pidValue) -ErrorAction Stop
-              if ($proc.ExecutablePath) { $path = [string]$proc.ExecutablePath }
-            } catch {}
-            try {
-              $parentProc = Get-CimInstance Win32_Process -Filter ('ProcessId = ' + $parentPid) -ErrorAction Stop
-              if ($parentProc.Name) { $parentName = [string]$parentProc.Name }
-              if ($parentProc.ExecutablePath) { $parentPath = [string]$parentProc.ExecutablePath }
-            } catch {}
-            $cache[$pidValue] = @{ Path = $path; ParentPID = $parentPid; ParentName = $parentName; ParentPath = $parentPath; ProcessName = $name }
-          } elseif ($cache.ContainsKey($pidValue) -and $cache[$pidValue].ProcessName -eq $name) {
-            $cached = $cache[$pidValue]
-            $path = [string]$cached.Path
-            $parentPid = [uint32]$cached.ParentPID
-            $parentName = [string]$cached.ParentName
-            $parentPath = [string]$cached.ParentPath
-            $cache.Remove($pidValue)
-          } else {
-            # A reconciliation pass may already have emitted the stop event.
-            $shouldEmit = $false
-          }
-          if ($shouldEmit) {
-            $record = [pscustomobject]@{
-              type = $kind
-              processName = $name
-              processId = $pidValue
-              parentProcessId = $parentPid
-              parentProcessName = $parentName
-              parentExecutablePath = $parentPath
-              executablePath = $path
-              timestamp = [DateTime]::UtcNow.ToString('o')
-            }
-            [Console]::Out.WriteLine(($record | ConvertTo-Json -Compress))
-            [Console]::Out.Flush()
-          }
-        }
-      } finally {
-        Remove-Event -EventIdentifier $evt.EventIdentifier -ErrorAction SilentlyContinue
-      }
-    }
+var (
+	watchKernel32 = syscall.NewLazyDLL("kernel32.dll")
+	procCreateToolhelp32Snapshot = watchKernel32.NewProc("CreateToolhelp32Snapshot")
+	procProcess32FirstW = watchKernel32.NewProc("Process32FirstW")
+	procProcess32NextW = watchKernel32.NewProc("Process32NextW")
+	procOpenProcess = watchKernel32.NewProc("OpenProcess")
+	procQueryFullProcessImageNameW = watchKernel32.NewProc("QueryFullProcessImageNameW")
+	procCloseHandle = watchKernel32.NewProc("CloseHandle")
+)
 
-    # WMI stop notifications are the primary source. Reconcile against a live
-    # process snapshot every five seconds so a missed notification cannot leave
-    # an exited PID in the UI forever.
-    if ([DateTime]::UtcNow -ge $nextReconcile) {
-      $nextReconcile = [DateTime]::UtcNow.AddSeconds(5)
-      try {
-        $filter = "Name='RiotClientServices.exe' OR Name='RiotClientUx.exe' OR Name='LeagueClient.exe' OR Name='LeagueClientUx.exe' OR Name='League of Legends.exe' OR Name='SGuard64.exe' OR Name='SGuardSvc64.exe'"
-        $current = Get-CimInstance -ClassName Win32_Process -Filter $filter -ErrorAction Stop
-        $seen = @{}
-        foreach ($proc in $current) {
-          $pidValue = [uint32]$proc.ProcessId
-          $seen[[string]$pidValue] = $true
-          if (-not $cache.ContainsKey($pidValue) -or $cache[$pidValue].ProcessName -ne [string]$proc.Name) {
-            $parentName = ''
-            $parentPath = ''
-            $parentPid = [uint32]$proc.ParentProcessId
-            try {
-              $parentProc = Get-CimInstance Win32_Process -Filter ('ProcessId = ' + $parentPid) -ErrorAction Stop
-              if ($parentProc.Name) { $parentName = [string]$parentProc.Name }
-              if ($parentProc.ExecutablePath) { $parentPath = [string]$parentProc.ExecutablePath }
-            } catch {}
-            $cache[$pidValue] = @{ Path = [string]$proc.ExecutablePath; ParentPID = $parentPid; ParentName = $parentName; ParentPath = $parentPath; ProcessName = [string]$proc.Name }
-            $record = [pscustomobject]@{
-              type = 'snapshot'
-              processName = [string]$proc.Name
-              processId = $pidValue
-              parentProcessId = $parentPid
-              parentProcessName = $parentName
-              parentExecutablePath = $parentPath
-              executablePath = [string]$proc.ExecutablePath
-              timestamp = [DateTime]::UtcNow.ToString('o')
-            }
-            [Console]::Out.WriteLine(($record | ConvertTo-Json -Compress))
-          } elseif (-not $cache[$pidValue].Path -and $proc.ExecutablePath) {
-            $cache[$pidValue].Path = [string]$proc.ExecutablePath
-          }
-        }
-        foreach ($key in @($cache.Keys)) {
-          $pidValue = [uint32]$key
-          if (-not $seen.ContainsKey([string]$pidValue)) {
-            $cached = $cache[$pidValue]
-            $record = [pscustomobject]@{
-              type = 'stop'
-              processName = [string]$cached.ProcessName
-              processId = $pidValue
-              parentProcessId = [uint32]$cached.ParentPID
-              parentProcessName = [string]$cached.ParentName
-              parentExecutablePath = [string]$cached.ParentPath
-              executablePath = [string]$cached.Path
-              timestamp = [DateTime]::UtcNow.ToString('o')
-            }
-            [Console]::Out.WriteLine(($record | ConvertTo-Json -Compress))
-            $cache.Remove($pidValue)
-          }
-        }
-        [Console]::Out.Flush()
-        $reconcileErrorReported = $false
-      } catch {
-        if (-not $reconcileErrorReported) {
-          $record = [pscustomobject]@{ type = 'diagnostic'; processName = 'ACE-WMI'; processId = [uint32]$PID; parentProcessId = [uint32]0; executablePath = ''; detail = ('进程快照校准失败: ' + $_.Exception.Message); timestamp = [DateTime]::UtcNow.ToString('o') }
-          [Console]::Out.WriteLine(($record | ConvertTo-Json -Compress))
-          [Console]::Out.Flush()
-          $reconcileErrorReported = $true
-        }
-      }
-    }
-  }
-} finally {
-  Unregister-Event -SourceIdentifier $startId -ErrorAction SilentlyContinue
-  Unregister-Event -SourceIdentifier $stopId -ErrorAction SilentlyContinue
-  Get-Event -ErrorAction SilentlyContinue | Remove-Event -ErrorAction SilentlyContinue
+type processEntry32 struct {
+	Size uint32
+	Usage uint32
+	ProcessID uint32
+	DefaultHeapID uintptr
+	ModuleID uint32
+	Threads uint32
+	ParentProcessID uint32
+	BasePriority int32
+	Flags uint32
+	ExeFile [260]uint16
 }
-`
+
+type processInfo struct {
+	Name string
+	ParentPID uint32
+}
+
+var targetProcessNames = map[string]struct{}{
+	"riotclientservices.exe": {},
+	"riotclientux.exe": {},
+	"leagueclient.exe": {},
+	"leagueclientux.exe": {},
+	"league of legends.exe": {},
+	"sguard64.exe": {},
+	"sguardsvc64.exe": {},
+}
 
 func startPlatformMonitor(ctx context.Context, onEvent func(Event), onError func(error)) (func(), error) {
-	encoded, err := encodePowerShell(watcherScript)
-	if err != nil { return nil, fmt.Errorf("编码 WMI 监听脚本失败: %w", err) }
-	stopHandle, err := os.CreateTemp("", "ace-manager-wmi-stop-*.flag")
-	if err != nil { return nil, fmt.Errorf("创建监听停止标记失败: %w", err) }
-	stopPath := filepath.Clean(stopHandle.Name())
-	if err := stopHandle.Close(); err != nil { _ = os.Remove(stopPath); return nil, fmt.Errorf("关闭监听停止标记失败: %w", err) }
-	if err := os.Remove(stopPath); err != nil { return nil, fmt.Errorf("初始化监听停止标记失败: %w", err) }
-	cmd := exec.Command("powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded)
-	cmd.Env = append(os.Environ(), "ACE_MANAGER_STOP_FILE="+stopPath)
-	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: noWindow}
-	stdout, err := cmd.StdoutPipe()
-	if err != nil { return nil, fmt.Errorf("创建进程监听输出管道失败: %w", err) }
-	stderr, err := cmd.StderrPipe()
-	if err != nil { return nil, fmt.Errorf("创建进程监听错误管道失败: %w", err) }
-	if err := cmd.Start(); err != nil { return nil, fmt.Errorf("启动隐藏的 WMI 监听进程失败: %w", err) }
-
+	ready := make(chan error, 1)
 	done := make(chan struct{})
-	stderrDone := make(chan struct{})
-	var stderrText string
-	go func() {
-		defer close(stderrDone)
-		data, _ := io.ReadAll(stderr)
-		stderrText = strings.TrimSpace(string(data))
-	}()
 	go func() {
 		defer close(done)
-		scanner := bufio.NewScanner(stdout)
-		scanner.Buffer(make([]byte, 4096), 1024*1024)
-		for scanner.Scan() {
-			event, parseErr := ParseEvent(scanner.Text())
-			if parseErr != nil {
-				if onError != nil { onError(parseErr) }
-				continue
-			}
-			if onEvent != nil { onEvent(event) }
-		}
-		waitErr := cmd.Wait()
-		<-stderrDone
-		if ctx.Err() == nil && onError != nil {
-			var details []string
-			if scanErr := scanner.Err(); scanErr != nil { details = append(details, fmt.Sprintf("读取 WMI 事件失败: %v", scanErr)) }
-			if waitErr != nil { details = append(details, fmt.Sprintf("WMI 监听器退出: %v", waitErr)) }
-			if stderrText != "" { details = append(details, "PowerShell 错误输出: "+stderrText) }
-			if len(details) == 0 { details = append(details, "WMI 监听器意外结束") }
-			onError(fmt.Errorf("%s", strings.Join(details, "；")))
-		}
+		runNativeWMIMonitor(ctx, onEvent, onError, ready)
 	}()
-	return func() {
-		_ = os.WriteFile(stopPath, []byte("stop"), 0600)
-		select {
-		case <-done:
-		case <-time.After(5 * time.Second):
-			_ = cmd.Process.Kill()
+	select {
+	case err := <-ready:
+		if err != nil {
 			<-done
+			return nil, err
 		}
-		_ = os.Remove(stopPath)
-	}, nil
+	case <-ctx.Done():
+		<-done
+		return nil, ctx.Err()
+	case <-time.After(15 * time.Second):
+		<-done
+		return nil, fmt.Errorf("初始化 Windows WMI 事件监听超时")
+	}
+	return func() { <-done }, nil
 }
 
-func encodePowerShell(script string) (string, error) {
-	units := []uint16{}
-	for _, r := range script { units = append(units, []uint16{uint16(r)}...) }
-	// PowerShell -EncodedCommand requires UTF-16LE.
-	buf := make([]byte, len(units)*2)
-	for i, unit := range units { binary.LittleEndian.PutUint16(buf[i*2:], unit) }
-	return base64.StdEncoding.EncodeToString(buf), nil
+func runNativeWMIMonitor(ctx context.Context, onEvent func(Event), onError func(error), ready chan<- error) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	if err := ole.CoInitializeEx(0, ole.COINIT_MULTITHREADED); err != nil {
+		ready <- fmt.Errorf("初始化 WMI COM 环境失败: %w", err)
+		return
+	}
+	defer ole.CoUninitialize()
+
+	startSource, stopSource, err := createProcessEventSources()
+	if err != nil {
+		ready <- err
+		return
+	}
+	defer startSource.Release()
+	defer stopSource.Release()
+
+	cache := make(map[uint32]Event)
+	emit := func(event Event) {
+		if onEvent != nil {
+			onEvent(event)
+		}
+	}
+	emitDiagnostic := func(detail string) {
+		emit(Event{Type: "diagnostic", ProcessName: "ACE-WMI", ProcessID: uint32(os.Getpid()), Timestamp: time.Now().UTC().Format(time.RFC3339Nano), Detail: detail})
+	}
+
+	emit(Event{Type: "ready", ProcessName: "ACE-WMI", ProcessID: uint32(os.Getpid()), Timestamp: time.Now().UTC().Format(time.RFC3339Nano)})
+	if err := reconcileProcesses(cache, emit); err != nil {
+		emitDiagnostic("初始进程快照读取失败: " + err.Error())
+	}
+	ready <- nil
+
+	nextReconcile := time.Now().Add(5 * time.Second)
+	for ctx.Err() == nil {
+		if err := consumeProcessEvent(startSource, "start", cache, emit); err != nil {
+			if ctx.Err() != nil { return }
+			if !isWBEMTimeout(err) {
+				if onError != nil { onError(fmt.Errorf("读取 WMI 进程启动事件失败: %w", err)) }
+				return
+			}
+		}
+		if err := consumeProcessEvent(stopSource, "stop", cache, emit); err != nil {
+			if ctx.Err() != nil { return }
+			if !isWBEMTimeout(err) {
+				if onError != nil { onError(fmt.Errorf("读取 WMI 进程退出事件失败: %w", err)) }
+				return
+			}
+		}
+		if time.Now().After(nextReconcile) {
+			nextReconcile = time.Now().Add(5 * time.Second)
+			if err := reconcileProcesses(cache, emit); err != nil {
+				emitDiagnostic("进程快照校准失败: " + err.Error())
+			}
+		}
+	}
+}
+
+func createProcessEventSources() (*ole.IDispatch, *ole.IDispatch, error) {
+	unknown, err := oleutil.CreateObject("WbemScripting.SWbemLocator")
+	if err != nil { return nil, nil, fmt.Errorf("创建 WMI 定位器失败: %w", err) }
+	defer unknown.Release()
+	locator, err := unknown.QueryInterface(ole.IID_IDispatch)
+	if err != nil { return nil, nil, fmt.Errorf("获取 WMI 定位器接口失败: %w", err) }
+	defer locator.Release()
+
+	servicesVariant, err := oleutil.CallMethod(locator, "ConnectServer", ".", "root\\cimv2")
+	if err != nil { return nil, nil, fmt.Errorf("连接 WMI 服务失败: %w", err) }
+	defer servicesVariant.Clear()
+	services := servicesVariant.ToIDispatch()
+	if services == nil { return nil, nil, fmt.Errorf("WMI 服务未返回有效接口") }
+
+	filter := make([]string, 0, len(targetProcessNames))
+	for name := range targetProcessNames {
+		filter = append(filter, "ProcessName = '"+name+"'")
+	}
+	where := strings.Join(filter, " OR ")
+	startQuery := "SELECT * FROM Win32_ProcessStartTrace WHERE " + where
+	stopQuery := "SELECT * FROM Win32_ProcessStopTrace WHERE " + where
+
+	startVariant, err := oleutil.CallMethod(services, "ExecNotificationQuery", startQuery)
+	if err != nil { return nil, nil, fmt.Errorf("订阅 WMI 进程启动事件失败: %w", err) }
+	startSource := startVariant.ToIDispatch()
+	if startSource == nil { _ = startVariant.Clear(); return nil, nil, fmt.Errorf("WMI 启动事件订阅无效") }
+
+	stopVariant, err := oleutil.CallMethod(services, "ExecNotificationQuery", stopQuery)
+	if err != nil {
+		_ = startVariant.Clear()
+		return nil, nil, fmt.Errorf("订阅 WMI 进程退出事件失败: %w", err)
+	}
+	stopSource := stopVariant.ToIDispatch()
+	if stopSource == nil {
+		_ = startVariant.Clear()
+		_ = stopVariant.Clear()
+		return nil, nil, fmt.Errorf("WMI 退出事件订阅无效")
+	}
+	// The VARIANTs own the IDispatch references. Keep them alive for the lifetime
+	// of the returned event sources by detaching the references from the variants.
+	startVariant.VT = ole.VT_EMPTY
+	stopVariant.VT = ole.VT_EMPTY
+	return &ownedDispatch{IDispatch: startSource, variant: startVariant}.IDispatch,
+		&ownedDispatch{IDispatch: stopSource, variant: stopVariant}.IDispatch, nil
+}
+
+type ownedDispatch struct {
+	*ole.IDispatch
+	variant *ole.VARIANT
+}
+
+func (d *ownedDispatch) Release() {
+	if d == nil { return }
+	if d.variant != nil { _ = d.variant.Clear() }
+	if d.IDispatch != nil { d.IDispatch.Release() }
+}
+
+func consumeProcessEvent(source *ole.IDispatch, kind string, cache map[uint32]Event, emit func(Event)) error {
+	variant, err := oleutil.CallMethod(source, "NextEvent", 250)
+	if err != nil { return err }
+	defer variant.Clear()
+	eventObject := variant.ToIDispatch()
+	if eventObject == nil { return fmt.Errorf("WMI %s 事件返回空对象", kind) }
+
+	name := readWMIString(eventObject, "ProcessName")
+	pid := readWMIUint32(eventObject, "ProcessID")
+	parentPID := readWMIUint32(eventObject, "ParentProcessID")
+	if name == "" || pid == 0 { return fmt.Errorf("WMI %s 事件缺少进程标识", kind) }
+	if _, ok := targetProcessNames[strings.ToLower(name)]; !ok { return nil }
+
+	if kind == "start" {
+		if previous, ok := cache[pid]; ok {
+			if strings.EqualFold(previous.ProcessName, name) { return nil }
+			stopped := previous
+			stopped.Type = "stop"
+			stopped.Timestamp = time.Now().UTC().Format(time.RFC3339Nano)
+			emit(stopped)
+		}
+		path := processImagePath(pid)
+		parentPath := processImagePath(parentPID)
+		parentName := filepath.Base(parentPath)
+		if parentName == "." { parentName = "" }
+		record := Event{Type: "start", ProcessName: name, ProcessID: pid, ParentProcessID: parentPID, ParentProcessName: parentName, ParentExecutablePath: parentPath, ExecutablePath: path, Timestamp: time.Now().UTC().Format(time.RFC3339Nano)}
+		cache[pid] = record
+		emit(record)
+		return nil
+	}
+
+	previous, ok := cache[pid]
+	if !ok || !strings.EqualFold(previous.ProcessName, name) { return nil }
+	delete(cache, pid)
+	previous.Type = "stop"
+	previous.Timestamp = time.Now().UTC().Format(time.RFC3339Nano)
+	emit(previous)
+	return nil
+}
+
+func reconcileProcesses(cache map[uint32]Event, emit func(Event)) error {
+	processes, err := snapshotProcesses()
+	if err != nil { return err }
+	seen := make(map[uint32]struct{}, len(processes))
+	pathCache := make(map[uint32]string)
+	getPath := func(pid uint32) string {
+		if pid == 0 { return "" }
+		if path, ok := pathCache[pid]; ok { return path }
+		path := processImagePath(pid)
+		pathCache[pid] = path
+		return path
+	}
+	for pid, info := range processes {
+		if _, ok := targetProcessNames[strings.ToLower(info.Name)]; !ok { continue }
+		seen[pid] = struct{}{}
+		parent := processes[info.ParentPID]
+		path := getPath(pid)
+		parentPath := getPath(info.ParentPID)
+		if current, ok := cache[pid]; ok && strings.EqualFold(current.ProcessName, info.Name) {
+			if current.ExecutablePath == "" && path != "" { current.ExecutablePath = path }
+			if current.ParentExecutablePath == "" && parentPath != "" { current.ParentExecutablePath = parentPath }
+			if current.ParentProcessName == "" { current.ParentProcessName = parent.Name }
+			cache[pid] = current
+			continue
+		}
+		if previous, ok := cache[pid]; ok {
+			stopped := previous
+			stopped.Type = "stop"
+			stopped.Timestamp = time.Now().UTC().Format(time.RFC3339Nano)
+			emit(stopped)
+		}
+		record := Event{Type: "snapshot", ProcessName: info.Name, ProcessID: pid, ParentProcessID: info.ParentPID, ParentProcessName: parent.Name, ParentExecutablePath: parentPath, ExecutablePath: path, Timestamp: time.Now().UTC().Format(time.RFC3339Nano)}
+		cache[pid] = record
+		emit(record)
+	}
+	for pid, previous := range cache {
+		if _, ok := seen[pid]; ok { continue }
+		delete(cache, pid)
+		stopped := previous
+		stopped.Type = "stop"
+		stopped.Timestamp = time.Now().UTC().Format(time.RFC3339Nano)
+		emit(stopped)
+	}
+	return nil
+}
+
+func snapshotProcesses() (map[uint32]processInfo, error) {
+	handle, _, callErr := procCreateToolhelp32Snapshot.Call(th32csSnapProcess, 0)
+	if handle == ^uintptr(0) { return nil, fmt.Errorf("创建进程快照失败: %w", callErr) }
+	defer procCloseHandle.Call(handle)
+	processes := make(map[uint32]processInfo, 128)
+	entry := processEntry32{Size: uint32(unsafe.Sizeof(processEntry32{}))}
+	ok, _, callErr := procProcess32FirstW.Call(handle, uintptr(unsafe.Pointer(&entry)))
+	if ok == 0 { return nil, fmt.Errorf("读取进程快照失败: %w", callErr) }
+	for {
+		name := syscall.UTF16ToString(entry.ExeFile[:])
+		processes[entry.ProcessID] = processInfo{Name: name, ParentPID: entry.ParentProcessID}
+		entry.Size = uint32(unsafe.Sizeof(processEntry32{}))
+		ok, _, _ = procProcess32NextW.Call(handle, uintptr(unsafe.Pointer(&entry)))
+		if ok == 0 { break }
+	}
+	return processes, nil
+}
+
+func processImagePath(pid uint32) string {
+	if pid == 0 { return "" }
+	handle, _, _ := procOpenProcess.Call(processQueryLimitedInformation, 0, uintptr(pid))
+	if handle == 0 { return "" }
+	defer procCloseHandle.Call(handle)
+	buffer := make([]uint16, 32768)
+	length := uint32(len(buffer))
+	ok, _, _ := procQueryFullProcessImageNameW.Call(handle, 0, uintptr(unsafe.Pointer(&buffer[0])), uintptr(unsafe.Pointer(&length)))
+	if ok == 0 { return "" }
+	return syscall.UTF16ToString(buffer[:length])
+}
+
+func readWMIString(object *ole.IDispatch, name string) string {
+	value, err := oleutil.GetProperty(object, name)
+	if err != nil { return "" }
+	defer value.Clear()
+	return value.ToString()
+}
+
+func readWMIUint32(object *ole.IDispatch, name string) uint32 {
+	value, err := oleutil.GetProperty(object, name)
+	if err != nil { return 0 }
+	defer value.Clear()
+	switch number := value.Value().(type) {
+	case uint32: return number
+	case int32: return uint32(number)
+	case uint16: return uint32(number)
+	case int16: return uint32(number)
+	case uint: return uint32(number)
+	case int: return uint32(number)
+	case uint64: return uint32(number)
+	case int64: return uint32(number)
+	default: return 0
+	}
+}
+
+func isWBEMTimeout(err error) bool {
+	var oleErr *ole.OleError
+	return errors.As(err, &oleErr) && oleErr.Code() == wbemTimedOut
 }
