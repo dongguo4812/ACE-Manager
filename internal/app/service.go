@@ -1,0 +1,156 @@
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sync"
+
+	"github.com/dongguo4812/ACE-Manager/internal/logging"
+	"github.com/dongguo4812/ACE-Manager/internal/processwatch"
+	"github.com/dongguo4812/ACE-Manager/internal/ace"
+)
+
+type UpdateInfo struct {
+	CurrentVersion string `json:"currentVersion"`
+	HasRelease bool `json:"hasRelease"`
+	LatestVersion string `json:"latestVersion"`
+	ReleaseName string `json:"releaseName"`
+	ReleaseNotes string `json:"releaseNotes"`
+	ReleaseURL string `json:"releaseUrl"`
+	PublishedAt string `json:"publishedAt"`
+	UpdateAvailable bool `json:"updateAvailable"`
+	CurrentNewer bool `json:"currentNewer"`
+}
+
+type LogSettings struct {
+	RetentionDays int `json:"retentionDays"`
+	LogDirectory string `json:"logDirectory"`
+	AutoStartMonitor bool `json:"autoStartMonitor"`
+	LaunchAtLogin bool `json:"launchAtLogin"`
+	MinimizeToTray bool `json:"minimizeToTray"`
+}
+
+type appSettings struct {
+	LogRetentionDays int `json:"logRetentionDays"`
+	AutoStartMonitor bool `json:"autoStartMonitor"`
+	LaunchAtLogin bool `json:"launchAtLogin"`
+	MinimizeToTray bool `json:"minimizeToTray"`
+}
+
+type ACEScanStatus struct {
+	ID string `json:"id"`
+	State string `json:"state"`
+	CurrentPath string `json:"currentPath"`
+	ScannedDirectories int `json:"scannedDirectories"`
+	FoundCandidates int `json:"foundCandidates"`
+	Instances []ace.Instance `json:"instances"`
+	Issues []ace.ScanIssue `json:"issues"`
+	Error string `json:"error"`
+}
+
+type scanTask struct {
+	status ACEScanStatus
+	cancel context.CancelFunc
+}
+
+type priorityRestoreRecord struct {
+	PID uint32 `json:"pid"`
+	ProcessName string `json:"processName"`
+	ExecutablePath string `json:"executablePath"`
+	CreationTime100ns uint64 `json:"creationTime100ns"`
+	OriginalPriority uint32 `json:"originalPriority"`
+	AppliedPriority uint32 `json:"appliedPriority"`
+	AppliedAt string `json:"appliedAt"`
+}
+
+type priorityPolicyRecord struct {
+	ExecutablePath string `json:"executablePath"`
+	PriorityClass uint32 `json:"priorityClass"`
+	UpdatedAt string `json:"updatedAt"`
+}
+
+type ProcessMonitorStatus struct {
+	State string `json:"state"`
+	StartedAt string `json:"startedAt"`
+	Events []processwatch.Event `json:"events"`
+	ActiveProcesses []processwatch.Event `json:"activeProcesses"`
+	Error string `json:"error"`
+}
+
+type Service struct {
+	version string
+	mu sync.RWMutex
+	instanceMu sync.Mutex
+	monitorMu sync.RWMutex
+	priorityMu sync.Mutex
+	logger *logging.Logger
+	settings appSettings
+	settingsPath string
+	instanceStorePath string
+	priorityRestorePath string
+	priorityPolicyPath string
+	priorityRestore map[uint32]priorityRestoreRecord
+	priorityPolicies map[string]priorityPolicyRecord
+	scans map[string]*scanTask
+	processMonitor func()
+	minimizeToTrayChanged func(bool)
+	monitorStatus ProcessMonitorStatus
+}
+
+func New(logger *logging.Logger, appDir, version string) (*Service, error) {
+	if err := os.MkdirAll(appDir, 0700); err != nil {
+		return nil, fmt.Errorf("create application data directory: %w", err)
+	}
+	settingsPath := filepath.Join(appDir, "settings.json")
+	settings := appSettings{LogRetentionDays: 30}
+	data, err := os.ReadFile(settingsPath)
+	switch {
+	case err == nil:
+		if decodeErr := json.Unmarshal(data, &settings); decodeErr != nil {
+			logger.Warn("settings file is invalid; defaults will be used", "path", settingsPath, "error", decodeErr)
+			settings = appSettings{LogRetentionDays: 30}
+		}
+	case errors.Is(err, os.ErrNotExist):
+		logger.Info("settings file not found; using defaults", "path", settingsPath)
+	default:
+		return nil, fmt.Errorf("read application settings: %w", err)
+	}
+	if settings.LogRetentionDays < 0 || settings.LogRetentionDays > 3650 {
+		logger.Warn("configured log retention is out of range; resetting to default", "value", settings.LogRetentionDays)
+		settings.LogRetentionDays = 30
+	}
+	if err := logger.SetRetentionDays(settings.LogRetentionDays); err != nil {
+		return nil, fmt.Errorf("apply log retention setting: %w", err)
+	}
+	service := &Service{
+		logger: logger,
+		version: version,
+		settings: settings,
+		settingsPath: settingsPath,
+		instanceStorePath: filepath.Join(appDir, "ace-instances.json"),
+		priorityRestorePath: filepath.Join(appDir, "priority-restore.json"),
+		priorityPolicyPath: filepath.Join(appDir, "priority-policies.json"),
+		priorityRestore: map[uint32]priorityRestoreRecord{},
+		priorityPolicies: map[string]priorityPolicyRecord{},
+		scans: map[string]*scanTask{},
+		monitorStatus: ProcessMonitorStatus{State: "stopped", Events: []processwatch.Event{}, ActiveProcesses: []processwatch.Event{}},
+	}
+	if restoreErr := service.restorePersistedPriorities(); restoreErr != nil {
+		logger.Warn("读取上次进程优先级记录失败", "error", restoreErr)
+	}
+	if policyErr := service.restorePersistedPriorityPolicies(); policyErr != nil {
+		logger.Warn("读取持久化进程优先级设置失败", "error", policyErr)
+	}
+	return service, nil
+}
+
+// SetMinimizeToTrayChanged registers the desktop window behavior callback.
+func (s *Service) SetMinimizeToTrayChanged(callback func(bool)) {
+	s.mu.Lock()
+	s.minimizeToTrayChanged = callback
+	s.mu.Unlock()
+}
