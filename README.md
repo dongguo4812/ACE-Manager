@@ -25,7 +25,7 @@ ACE Manager 是一款面向 Windows 10 及更高版本（x64）的 ACE（AntiChe
 
 正式版本通过 [GitHub Releases](https://github.com/dongguo4812/ACE-Manager/releases) 发布。
 
-首发提供 **Windows x64 便携 ZIP 包**，解压后运行 `ACE-Manager.exe` 即可。当前不提供 MSI/安装向导；开机/登录自启等行为应在目标电脑的实际部署环境中验证。建议下载后先核对 Release 同时提供的 SHA-256 校验文件。
+每个 Tag 发布 **Windows x64 独立 EXE** 和 **便携 ZIP** 两种下载方式，并分别提供 SHA-256 校验文件。下载 EXE 可直接运行；下载 ZIP 则先解压再运行 `ACE-Manager.exe`。两种方式都不需要安装 Go、Node.js 或开发工具。当前不提供 MSI/安装向导；开机/登录自启等行为应在目标电脑的实际部署环境中验证。
 
 运行要求：
 - Windows 10 或更高版本，Windows x64。
