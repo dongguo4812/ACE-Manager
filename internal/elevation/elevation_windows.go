@@ -20,7 +20,7 @@ import (
 	"time"
 	"unsafe"
 
-	"github.com/dongguo4812/ACE-Manager/internal/perfmeasure"
+	"github.com/dongguo4812/ACE-Manager/internal/priority"
 	"github.com/dongguo4812/ACE-Manager/internal/processwatch"
 )
 
@@ -37,7 +37,7 @@ type response struct {
 	OK     bool                 `json:"ok"`
 	Error  string               `json:"error,omitempty"`
 	Events []processwatch.Event `json:"events,omitempty"`
-	Priority *perfmeasure.PriorityState `json:"priority,omitempty"`
+	Priority *priority.PriorityState `json:"priority,omitempty"`
 }
 
 type connection struct {
@@ -317,7 +317,7 @@ func serveHelper(conn net.Conn) error {
 				res.Error = "进程 PID 无效"
 				break
 			}
-			state, readErr := perfmeasure.ReadPriority(req.PID)
+			state, readErr := priority.ReadPriority(req.PID)
 			if readErr != nil {
 				res.OK = false
 				res.Error = readErr.Error()
@@ -335,12 +335,12 @@ func serveHelper(conn net.Conn) error {
 				res.Error = "进程身份参数无效"
 				break
 			}
-			if req.PriorityClass != perfmeasure.PriorityIdle && req.PriorityClass != perfmeasure.PriorityBelowNormal && req.PriorityClass != perfmeasure.PriorityNormal && req.PriorityClass != perfmeasure.PriorityAboveNormal {
+			if req.PriorityClass != priority.PriorityIdle && req.PriorityClass != priority.PriorityBelowNormal && req.PriorityClass != priority.PriorityNormal && req.PriorityClass != priority.PriorityAboveNormal {
 				res.OK = false
 				res.Error = "管理员辅助进程拒绝不受支持的优先级等级"
 				break
 			}
-			state, readErr := perfmeasure.ReadPriority(req.PID)
+			state, readErr := priority.ReadPriority(req.PID)
 			if readErr != nil {
 				res.OK = false
 				res.Error = readErr.Error()
@@ -351,7 +351,7 @@ func serveHelper(conn net.Conn) error {
 				res.Error = "目标进程身份或映像名称不匹配，拒绝修改优先级"
 				break
 			}
-			if err := perfmeasure.SetPriorityClass(req.PID, req.CreationTime, req.PriorityClass); err != nil {
+			if err := priority.SetPriorityClass(req.PID, req.CreationTime, req.PriorityClass); err != nil {
 				res.OK = false
 				res.Error = err.Error()
 			}
@@ -556,16 +556,16 @@ func invokeWithoutRetry(req request) error {
 }
 
 // ReadPriority 通过管理员辅助进程读取目标进程身份和优先级。
-func ReadPriority(pid uint32) (perfmeasure.PriorityState, error) {
+func ReadPriority(pid uint32) (priority.PriorityState, error) {
 	res, err := invoke(request{Command: "priority_read", PID: pid})
 	if err != nil {
-		return perfmeasure.PriorityState{}, err
+		return priority.PriorityState{}, err
 	}
 	if !res.OK {
-		return perfmeasure.PriorityState{}, errors.New(res.Error)
+		return priority.PriorityState{}, errors.New(res.Error)
 	}
 	if res.Priority == nil {
-		return perfmeasure.PriorityState{}, fmt.Errorf("管理员辅助进程未返回优先级状态")
+		return priority.PriorityState{}, fmt.Errorf("管理员辅助进程未返回优先级状态")
 	}
 	return *res.Priority, nil
 }
@@ -589,22 +589,22 @@ func RestorePriorityClass(pid uint32, creationTime100ns uint64, priorityClass ui
 }
 
 // ReadPriorityIfConnected 只读取当前 Helper，不触发新的 UAC 授权，供应用退出清理使用。
-func ReadPriorityIfConnected(pid uint32) (perfmeasure.PriorityState, error) {
+func ReadPriorityIfConnected(pid uint32) (priority.PriorityState, error) {
 	shared.mu.Lock()
 	conn := shared.c
 	shared.mu.Unlock()
 	if conn == nil {
-		return perfmeasure.PriorityState{}, fmt.Errorf("管理员辅助进程未连接")
+		return priority.PriorityState{}, fmt.Errorf("管理员辅助进程未连接")
 	}
 	res, err := conn.call(request{Command: "priority_read", PID: pid})
 	if err != nil {
-		return perfmeasure.PriorityState{}, err
+		return priority.PriorityState{}, err
 	}
 	if !res.OK {
-		return perfmeasure.PriorityState{}, errors.New(res.Error)
+		return priority.PriorityState{}, errors.New(res.Error)
 	}
 	if res.Priority == nil {
-		return perfmeasure.PriorityState{}, fmt.Errorf("管理员辅助进程未返回优先级状态")
+		return priority.PriorityState{}, fmt.Errorf("管理员辅助进程未返回优先级状态")
 	}
 	return *res.Priority, nil
 }
