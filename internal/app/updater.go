@@ -9,19 +9,40 @@ import (
 )
 
 // UpdateInfo is the latest release metadata shown by the settings page.
-type UpdateInfo = updater.UpdateInfo
-type UpdateProgress = updater.UpdateProgress
+type UpdateInfo struct {
+	CurrentVersion string `json:"currentVersion"`
+	HasRelease bool `json:"hasRelease"`
+	LatestVersion string `json:"latestVersion"`
+	ReleaseName string `json:"releaseName"`
+	ReleaseNotes string `json:"releaseNotes"`
+	ReleaseURL string `json:"releaseUrl"`
+	PublishedAt string `json:"publishedAt"`
+	UpdateAvailable bool `json:"updateAvailable"`
+	CurrentNewer bool `json:"currentNewer"`
+	PackageType string `json:"packageType"`
+	AssetName string `json:"assetName"`
+	AssetSize int64 `json:"assetSize"`
+}
+
+type UpdateProgress struct {
+	Stage string `json:"stage"`
+	Percentage float64 `json:"percentage"`
+	Downloaded int64 `json:"downloaded"`
+	Total int64 `json:"total"`
+}
 
 func (s *Service) GetAppVersion() string { return s.version }
 
 func (s *Service) CheckForUpdates() (UpdateInfo, error) {
 	if s.updateService == nil { return UpdateInfo{}, fmt.Errorf("应用内更新服务未初始化") }
-	return s.updateService.CheckForUpdates()
+	result, err := s.updateService.CheckForUpdates()
+	return UpdateInfo{CurrentVersion:result.CurrentVersion, HasRelease:result.HasRelease, LatestVersion:result.LatestVersion, ReleaseName:result.ReleaseName, ReleaseNotes:result.ReleaseNotes, ReleaseURL:result.ReleaseURL, PublishedAt:result.PublishedAt, UpdateAvailable:result.UpdateAvailable, CurrentNewer:result.CurrentNewer, PackageType:result.PackageType, AssetName:result.AssetName, AssetSize:result.AssetSize}, err
 }
 
 func (s *Service) GetUpdateProgress() UpdateProgress {
 	if s.updateService == nil { return UpdateProgress{Stage:"idle"} }
-	return s.updateService.GetUpdateProgress()
+	result := s.updateService.GetUpdateProgress()
+	return UpdateProgress{Stage:result.Stage, Percentage:result.Percentage, Downloaded:result.Downloaded, Total:result.Total}
 }
 
 func (s *Service) InstallUpdate() error {
