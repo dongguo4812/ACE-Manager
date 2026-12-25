@@ -63,7 +63,7 @@ func RunUpdateHelper(taskPath string) error {
 	return nil
 }
 
-func updateFailure(task updateTask, logger logging.Logger, cause error) error {
+func updateFailure(task updateTask, logger updateLogger, cause error) error {
 	logger.Error("update failed", "error", cause)
 	failureDir := filepath.Join(task.Root,"logs")
 	if err := os.MkdirAll(failureDir,0700); err == nil { _ = os.WriteFile(filepath.Join(failureDir,"update-failed.txt"),[]byte(cause.Error()),0600) }
@@ -92,7 +92,7 @@ func copyUpdateFile(source,destination string) error {
 	if copyErr!=nil{return copyErr}; if syncErr!=nil{return syncErr}; return closeErr
 }
 
-func applyPortableUpdate(task updateTask, logger logging.Logger) error {
+func applyPortableUpdate(task updateTask, logger updateLogger) error {
 	stage:=filepath.Join(task.TempDir,"stage")
 	backup:=filepath.Join(task.TempDir,"backup")
 	if err:=os.MkdirAll(stage,0700); err!=nil{return err}
@@ -138,7 +138,7 @@ func applyPortableUpdate(task updateTask, logger logging.Logger) error {
 	return nil
 }
 
-func applyInstallerUpdate(task updateTask, logger logging.Logger) error {
+func applyInstallerUpdate(task updateTask, logger updateLogger) error {
 	backup:=filepath.Join(task.TempDir,"installer-backup")
 	if err:=os.MkdirAll(backup,0700);err!=nil{return err}
 	var files []string
