@@ -50,6 +50,11 @@ jobs:
         working-directory: frontend
         run: npm run build
 
+      - name: Install Wails CLI for Windows resource generation
+        run: go install github.com/wailsapp/wails/v3/cmd/wails3@v3.2.0
+        env:
+          GOBIN: ${{ github.workspace }}/.tools/bin
+
       - name: Generate Windows application resources
         shell: powershell
         run: ./scripts/windows/generate-windows-resources.ps1
