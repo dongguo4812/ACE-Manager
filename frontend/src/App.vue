@@ -8,14 +8,14 @@ type ProcessEvent={type:string;processName:string;processId:number;parentProcess
 type MonitorStatus={state:string;startedAt:string;events:ProcessEvent[];activeProcesses:ProcessEvent[];error:string};
 type ACEProcessPriority={processName:string;processId:number;priorityClass:number;priorityManaged:boolean;error:string};
 type UpdateInfo={currentVersion:string;hasRelease:boolean;latestVersion:string;releaseName:string;releaseNotes:string;releaseUrl:string;publishedAt:string;updateAvailable:boolean;currentNewer:boolean};
-const activePage=ref<PageKey>("overview"),retentionDays=ref(30),logDirectory=ref(""),autoStartMonitor=ref(false),launchAtLogin=ref(false),minimizeToTray=ref(false),saving=ref(false),settingsMessage=ref(""),settingsError=ref(false),customRoot=ref(""),scanRoots=ref<string[]>([]),scanStatus=ref<ScanStatus|null>(null),scanError=ref("");
+const activePage=ref<PageKey>("overview"),retentionDays=ref(30),logDirectory=ref(""),autoStartMonitor=ref(false),launchAtLogin=ref(false),minimizeToTray=ref(false),generalSettingsLoaded=ref(false),saving=ref(false),settingsMessage=ref(""),settingsError=ref(false),customRoot=ref(""),scanRoots=ref<string[]>([]),scanStatus=ref<ScanStatus|null>(null),scanError=ref("");
 const priorityMeasurements=ref<ACEProcessPriority[]>([]),priorityError=ref(""),priorityLoading=ref(false),priorityBusyPid=ref(0),priorityMessage=ref("");
 const currentAppVersion=ref(""),updateInfo=ref<UpdateInfo|null>(null),updateChecking=ref(false),updateError=ref(""),updateCheckedAt=ref("");const scanning=computed(()=>scanStatus.value?.state==="running");const monitorStatus=ref<MonitorStatus>({state:"stopped",startedAt:"",events:[],activeProcesses:[],error:""});let pollHandle:ReturnType<typeof setInterval>|undefined;let monitorPollHandle:ReturnType<typeof setInterval>|undefined;
 const pageTitle=computed(()=>({overview:"运行概览",instances:"ACE 实例",monitor:"进程监控",optimizer:"进程优化",settings:"设置"}[activePage.value]));
 const monitorButtonLabel=computed(()=>monitorStatus.value.state==="running"?"停止监控":"启动监控");
 const monitorButtonDisabled=computed(()=>monitorStatus.value.state==="starting"||monitorStatus.value.state==="stopping");
 const navItems:{key:PageKey;label:string;icon:string;hint?:string}[]=[{key:"overview",label:"概览",icon:"◫"},{key:"instances",label:"ACE 实例",icon:"▣"},{key:"monitor",label:"进程监控",icon:"⌁",hint:"开发中"},{key:"optimizer",label:"进程优化",icon:"◈"},{key:"settings",label:"设置",icon:"⚙"}];
-onMounted(async()=>{try{currentAppVersion.value=await AppService.GetAppVersion();const s=await AppService.GetLogSettings();retentionDays.value=s.retentionDays;logDirectory.value=s.logDirectory;autoStartMonitor.value=s.autoStartMonitor;launchAtLogin.value=s.launchAtLogin;minimizeToTray.value=s.minimizeToTray;if(autoStartMonitor.value)await startMonitor()}catch(e){console.error("加载日志设置失败",e)}});
+onMounted(async()=>{try{currentAppVersion.value=await AppService.GetAppVersion();const s=await AppService.GetLogSettings();retentionDays.value=s.retentionDays;logDirectory.value=s.logDirectory;autoStartMonitor.value=s.autoStartMonitor;launchAtLogin.value=s.launchAtLogin;minimizeToTray.value=s.minimizeToTray;generalSettingsLoaded.value=true;if(autoStartMonitor.value)await startMonitor()}catch(e){generalSettingsLoaded.value=true;console.error("加载应用设置失败",e)}});
 onUnmounted(()=>{if(pollHandle)clearInterval(pollHandle);if(monitorPollHandle)clearInterval(monitorPollHandle)});
 watch(activePage,page=>{if(page==="optimizer"&&monitorStatus.value.state==="running")void refreshPriorities()});
 function addScanRoot(){const v=customRoot.value.trim();if(v&&!scanRoots.value.some(x=>x.toLowerCase()===v.toLowerCase()))scanRoots.value.push(v);customRoot.value=""}
@@ -84,6 +84,7 @@ async function checkForUpdates(){
  finally{updateChecking.value=false}
 }
 async function saveGeneralSettings(){saving.value=true;settingsMessage.value="";try{await AppService.SetMonitorAutoStart(autoStartMonitor.value);await AppService.SetLaunchAtLogin(launchAtLogin.value);await AppService.SetMinimizeToTray(minimizeToTray.value);settingsMessage.value="常规设置已保存";settingsError.value=false}catch(e){settingsMessage.value="保存失败："+String(e);settingsError.value=true}finally{saving.value=false}}
+watch([autoStartMonitor,launchAtLogin,minimizeToTray],()=>{if(generalSettingsLoaded.value)void saveGeneralSettings()});
 async function saveLogSettings(){saving.value=true;settingsMessage.value="";try{await AppService.SetLogRetentionDays(retentionDays.value);settingsMessage.value="日志设置已保存";settingsError.value=false}catch(e){settingsMessage.value="保存失败："+String(e);settingsError.value=true}finally{saving.value=false}}
 function signatureLabel(item:ACEInstance){
  const labels:Record<string,string>={valid:"签名有效",invalid:"签名无效",unsigned:"未签名",unable_to_verify:"无法验证"};
