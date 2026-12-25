@@ -179,3 +179,38 @@ func TestGetACEScanStatusReturnsIndependentSlices(t *testing.T) {
 		t.Fatalf("returned status shares issue storage: %+v", stored.Issues)
 	}
 }
+
+
+func TestMigrateLegacyApplicationDataPreservesExistingVerificationSnapshot(t *testing.T) {
+	legacyDir := t.TempDir()
+	appDir := t.TempDir()
+	legacySnapshot := []byte(`[{"path":"D:\\Games\\SGuard64.exe","manuallyVerified":true,"sha256":"verified-hash"}]`)
+	if err := os.WriteFile(filepath.Join(legacyDir, "ace-instances.json"), legacySnapshot, 0600); err != nil {
+		t.Fatalf("write legacy snapshot: %v", err)
+	}
+	if err := migrateLegacyApplicationData(legacyDir, appDir); err != nil {
+		t.Fatalf("migrate legacy data: %v", err)
+	}
+	migrated, err := os.ReadFile(filepath.Join(appDir, "ace-instances.json"))
+	if err != nil {
+		t.Fatalf("read migrated snapshot: %v", err)
+	}
+	if string(migrated) != string(legacySnapshot) {
+		t.Fatalf("migrated snapshot changed: %s", migrated)
+	}
+
+	currentSnapshot := []byte("[]")
+	if err := os.WriteFile(filepath.Join(appDir, "ace-instances.json"), currentSnapshot, 0600); err != nil {
+		t.Fatalf("replace destination snapshot: %v", err)
+	}
+	if err := migrateLegacyApplicationData(legacyDir, appDir); err != nil {
+		t.Fatalf("run migration with existing destination: %v", err)
+	}
+	actual, err := os.ReadFile(filepath.Join(appDir, "ace-instances.json"))
+	if err != nil {
+		t.Fatalf("read existing destination: %v", err)
+	}
+	if string(actual) != string(currentSnapshot) {
+		t.Fatalf("migration overwrote existing destination: %s", actual)
+	}
+}
