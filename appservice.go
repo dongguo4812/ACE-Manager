@@ -1,5 +1,5 @@
 package main
-import("context";"crypto/rand";"crypto/sha256";"encoding/hex";"encoding/json";"errors";"fmt";"io";"net/http";"os";"path/filepath";"strconv";"strings";"sync";"time";"github.com/dongguo4812/ACE-Manager/internal/ace";"github.com/dongguo4812/ACE-Manager/internal/elevation";"github.com/dongguo4812/ACE-Manager/internal/logging";"github.com/dongguo4812/ACE-Manager/internal/processwatch";"github.com/dongguo4812/ACE-Manager/internal/perfmeasure")
+import("context";"crypto/rand";"crypto/sha256";"encoding/hex";"encoding/json";"errors";"fmt";"io";"net/http";"os";"path/filepath";"strconv";"strings";"sync";"time";"github.com/dongguo4812/ACE-Manager/internal/ace";"github.com/dongguo4812/ACE-Manager/internal/elevation";"github.com/dongguo4812/ACE-Manager/internal/logging";"github.com/dongguo4812/ACE-Manager/internal/processwatch";"github.com/dongguo4812/ACE-Manager/internal/priority")
 type UpdateInfo struct{CurrentVersion string `json:"currentVersion"`;HasRelease bool `json:"hasRelease"`;LatestVersion string `json:"latestVersion"`;ReleaseName string `json:"releaseName"`;ReleaseNotes string `json:"releaseNotes"`;ReleaseURL string `json:"releaseUrl"`;PublishedAt string `json:"publishedAt"`;UpdateAvailable bool `json:"updateAvailable"`;CurrentNewer bool `json:"currentNewer"`}
 type LogSettings struct{RetentionDays int `json:"retentionDays"`;LogDirectory string `json:"logDirectory"`;AutoStartMonitor bool `json:"autoStartMonitor"`;LaunchAtLogin bool `json:"launchAtLogin"`;MinimizeToTray bool `json:"minimizeToTray"`}
 type appSettings struct{LogRetentionDays int `json:"logRetentionDays"`;AutoStartMonitor bool `json:"autoStartMonitor"`;LaunchAtLogin bool `json:"launchAtLogin"`;MinimizeToTray bool `json:"minimizeToTray"`}
@@ -388,12 +388,12 @@ func(s *AppService)restorePersistedPriorityPolicies()error{
 func(s *AppService)applyPersistedPriorityPolicy(event processwatch.Event){
  if !strings.EqualFold(event.ProcessName,"SGuard64.exe")||event.ProcessID==0||strings.TrimSpace(event.ExecutablePath)==""{return}
  key:=priorityPolicyKey(event.ExecutablePath);s.priorityMu.Lock();defer s.priorityMu.Unlock()
- policy,ok:=s.priorityPolicies[key];if !ok||policy.PriorityClass!=perfmeasure.PriorityIdle{return}
+ policy,ok:=s.priorityPolicies[key];if !ok||policy.PriorityClass!=priority.PriorityIdle{return}
  if err:=s.requireManuallyVerifiedACEInstance(event.ExecutablePath);err!=nil{s.logger.Warn("跳过自动应用 ACE 优先级：实例核验未通过","pid",event.ProcessID,"path",event.ExecutablePath,"error",err);return}
  state,err:=elevation.ReadPriority(event.ProcessID);if err!=nil{s.logger.Warn("自动应用 ACE 优先级失败：读取当前值失败","pid",event.ProcessID,"error",err);return}
  if state.ExecutablePath==""||!strings.EqualFold(filepath.Clean(state.ExecutablePath),filepath.Clean(event.ExecutablePath)){s.logger.Warn("跳过自动应用 ACE 优先级：映像路径不匹配","pid",event.ProcessID);return}
  if state.PriorityClass!=policy.PriorityClass{
-  if state.PriorityClass!=perfmeasure.PriorityNormal&&state.PriorityClass!=perfmeasure.PriorityAboveNormal&&state.PriorityClass!=perfmeasure.PriorityBelowNormal{s.logger.Warn("跳过自动应用 ACE 优先级：当前为特殊优先级","pid",event.ProcessID,"priority",state.PriorityClass);return}
+  if state.PriorityClass!=priority.PriorityNormal&&state.PriorityClass!=priority.PriorityAboveNormal&&state.PriorityClass!=priority.PriorityBelowNormal{s.logger.Warn("跳过自动应用 ACE 优先级：当前为特殊优先级","pid",event.ProcessID,"priority",state.PriorityClass);return}
   if err=elevation.SetPriorityClass(event.ProcessID,state.CreationTime100ns,policy.PriorityClass);err!=nil{s.logger.Warn("自动应用 ACE 低（IDLE）优先级失败","pid",event.ProcessID,"error",err);return}
  }
  s.priorityRestore[event.ProcessID]=priorityRestoreRecord{PID:event.ProcessID,ProcessName:event.ProcessName,ExecutablePath:event.ExecutablePath,CreationTime100ns:state.CreationTime100ns,OriginalPriority:state.PriorityClass,AppliedPriority:policy.PriorityClass,AppliedAt:time.Now().UTC().Format(time.RFC3339Nano)}
@@ -420,14 +420,14 @@ func(s *AppService)ApplyACEProcessPriority(pid uint32)error{
   return fmt.Errorf("该进程已有 ACE Manager 优先级调整记录，请先恢复原优先级")
  }
  if state.ExecutablePath==""||!strings.EqualFold(filepath.Clean(state.ExecutablePath),filepath.Clean(target.ExecutablePath)){return fmt.Errorf("进程实际映像路径与已核验实例不一致，拒绝调整")}
- if state.PriorityClass==perfmeasure.PriorityIdle{return fmt.Errorf("进程已经处于低优先级（低），无需重复调整")}
- if state.PriorityClass!=perfmeasure.PriorityNormal&&state.PriorityClass!=perfmeasure.PriorityAboveNormal&&state.PriorityClass!=perfmeasure.PriorityBelowNormal{return fmt.Errorf("当前进程优先级不属于正常、高于正常或低于正常等级，为避免改变特殊优先级，拒绝自动调整")}
- record:=priorityRestoreRecord{PID:pid,ProcessName:target.ProcessName,ExecutablePath:target.ExecutablePath,CreationTime100ns:state.CreationTime100ns,OriginalPriority:state.PriorityClass,AppliedPriority:perfmeasure.PriorityIdle,AppliedAt:time.Now().UTC().Format(time.RFC3339Nano)}
+ if state.PriorityClass==priority.PriorityIdle{return fmt.Errorf("进程已经处于低优先级（低），无需重复调整")}
+ if state.PriorityClass!=priority.PriorityNormal&&state.PriorityClass!=priority.PriorityAboveNormal&&state.PriorityClass!=priority.PriorityBelowNormal{return fmt.Errorf("当前进程优先级不属于正常、高于正常或低于正常等级，为避免改变特殊优先级，拒绝自动调整")}
+ record:=priorityRestoreRecord{PID:pid,ProcessName:target.ProcessName,ExecutablePath:target.ExecutablePath,CreationTime100ns:state.CreationTime100ns,OriginalPriority:state.PriorityClass,AppliedPriority:priority.PriorityIdle,AppliedAt:time.Now().UTC().Format(time.RFC3339Nano)}
  s.priorityRestore[pid]=record
  if err=s.persistPriorityRecordsLocked();err!=nil{delete(s.priorityRestore,pid);return err}
  if err=elevation.SetPriorityClass(pid,state.CreationTime100ns,record.AppliedPriority);err!=nil{delete(s.priorityRestore,pid);_ = s.persistPriorityRecordsLocked();return err}
  policyKey:=priorityPolicyKey(target.ExecutablePath)
- s.priorityPolicies[policyKey]=priorityPolicyRecord{ExecutablePath:target.ExecutablePath,PriorityClass:perfmeasure.PriorityIdle,UpdatedAt:time.Now().UTC().Format(time.RFC3339Nano)}
+ s.priorityPolicies[policyKey]=priorityPolicyRecord{ExecutablePath:target.ExecutablePath,PriorityClass:priority.PriorityIdle,UpdatedAt:time.Now().UTC().Format(time.RFC3339Nano)}
  if err=s.persistPriorityPoliciesLocked();err!=nil{delete(s.priorityPolicies,policyKey);delete(s.priorityRestore,pid);_ = s.persistPriorityRecordsLocked();return fmt.Errorf("优先级已调整，但保存重启后自动应用设置失败: %w",err)}
  s.logger.Warn("已按用户请求调整 ACE 进程优先级，并保存为持久策略","process_name",target.ProcessName,"pid",pid,"original_priority",state.PriorityClass,"applied_priority",record.AppliedPriority)
  return nil
@@ -441,7 +441,7 @@ func(s *AppService)restorePriorityLocked(pid uint32)error{
 func(s *AppService)restorePriorityLockedWithMode(pid uint32, noPrompt bool)error{
 	record,ok:=s.priorityRestore[pid]
 	if !ok{return nil}
-	var state perfmeasure.PriorityState
+	var state priority.PriorityState
 	var err error
 	if noPrompt {
 		state,err=elevation.ReadPriorityIfConnected(pid)
