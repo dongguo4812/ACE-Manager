@@ -135,7 +135,7 @@ func (s *Service) syncTFTClientPriority() {
  s.restoreTFTClientPriorities()
 }
 
-// lowerTFTCompanionClientPriority 将运行中的 LeagueClient.exe 调整为低于正常，
+// lowerTFTCompanionClientPriority 将运行中的 LeagueClient.exe 调整为低（IDLE），
 // 只使用已经建立的管理员会话，不会因自动优化再次弹出 UAC。
 func (s *Service) lowerTFTCompanionClientPriority(clients map[uint32]processwatch.Event) {
  if len(clients) == 0 {
@@ -187,7 +187,7 @@ func (s *Service) lowerTFTCompanionClientPriority(clients map[uint32]processwatc
    s.logger.Warn("LOL 客户端映像路径与监控记录不一致，跳过自动优化", "pid", pid)
    continue
   }
-  if state.PriorityClass == priority.PriorityBelowNormal {
+  if state.PriorityClass == priority.PriorityIdle {
    continue
   }
   if state.PriorityClass != priority.PriorityNormal && state.PriorityClass != priority.PriorityAboveNormal {
@@ -201,7 +201,7 @@ func (s *Service) lowerTFTCompanionClientPriority(clients map[uint32]processwatc
    ExecutablePath: state.ExecutablePath,
    CreationTime100ns: state.CreationTime100ns,
    OriginalPriority: state.PriorityClass,
-   AppliedPriority: priority.PriorityBelowNormal,
+   AppliedPriority: priority.PriorityIdle,
    AppliedAt: time.Now().UTC().Format(time.RFC3339Nano),
   }
   s.priorityRestore[pid] = record
@@ -210,7 +210,7 @@ func (s *Service) lowerTFTCompanionClientPriority(clients map[uint32]processwatc
    s.logger.Error("保存 LOL 客户端原优先级失败，取消自动调整", "pid", pid, "error", err)
    continue
   }
-  if err = elevation.RestorePriorityClass(pid, state.CreationTime100ns, priority.PriorityBelowNormal); err != nil {
+  if err = elevation.RestorePriorityClass(pid, state.CreationTime100ns, priority.PriorityIdle); err != nil {
    delete(s.priorityRestore, pid)
    if persistErr := s.persistPriorityRecordsLocked(); persistErr != nil {
     s.logger.Error("清理未应用的 LOL 客户端优先级记录失败", "pid", pid, "error", persistErr)
@@ -218,7 +218,7 @@ func (s *Service) lowerTFTCompanionClientPriority(clients map[uint32]processwatc
    s.logger.Warn("自动降低 LOL 客户端优先级失败", "pid", pid, "error", err)
    continue
   }
-  s.logger.Info("检测到 TFT 游戏进程，已将 LOL 客户端调整为低于正常优先级", "pid", pid, "path", state.ExecutablePath, "original_priority", state.PriorityClass, "applied_priority", priority.PriorityBelowNormal)
+  s.logger.Info("检测到 TFT 游戏进程，已将 LOL 客户端调整为低（IDLE）优先级", "pid", pid, "path", state.ExecutablePath, "original_priority", state.PriorityClass, "applied_priority", priority.PriorityIdle)
  }
 }
 
