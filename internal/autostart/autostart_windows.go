@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"strconv"
 
 	"golang.org/x/sys/windows/registry"
 )
@@ -38,7 +37,7 @@ func SetLaunchAtLogin(enabled bool) error {
 	if err != nil {
 		return fmt.Errorf("获取程序路径失败: %w", err)
 	}
-	command := strconv.Quote(executable)
+	command := `"` + executable + `"`
 	if err := key.SetStringValue(autoStartRegistryValue, command); err != nil {
 		return fmt.Errorf("写入当前用户开机启动项失败: %w", err)
 	}
