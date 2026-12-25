@@ -72,7 +72,7 @@ task cli:build     # 构建独立 CLI 原型
 
 建议发布步骤：
 
-1. 确认目标分支最新提交的 CI 成功，且目标 Windows 电脑已完成对应功能验收。
+1. 将准备发布的提交合并到默认分支 `master`，确认合并后的最新提交 CI 成功，且目标 Windows 电脑已完成对应功能验收。
 2. 确认 `main.go`、`build/config.yml` 与 `frontend/package.json` 的版本号一致。
 3. 创建并推送版本 Tag，例如 `v0.1.0`。
 4. 等待 Release 工作流完成，检查 ZIP、SHA-256 文件及 Release 说明。
