@@ -20,7 +20,8 @@ var assets embed.FS
 //go:embed build/appicon.png
 var trayIcon []byte
 
-const appVersion = "0.1.0"
+// appVersion 在正式构建时由 Git Tag 通过 -ldflags 注入。
+var appVersion = "0.1.0"
 
 func main() {
 	if elevation.IsHelperMode() {
