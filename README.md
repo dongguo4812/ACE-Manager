@@ -43,11 +43,15 @@ ACE Manager 是一款面向 Windows 10 及更高版本（x64）的 ACE（AntiChe
 
 项目会复用系统已安装的 Go、Node.js 和 npm，不会重复安装或覆盖它们。
 
-初始化依赖：
+一键准备开发环境（Windows x64）：
 
-```powershell
-task setup
-```
+- 双击项目根目录的 `setup-environment.bat`。
+- 已安装且版本符合要求的 Go、Node.js 会直接复用，不会重复安装。
+- 缺少 Go 或 Node.js 时，脚本会通过 Windows `winget` 安装；安装过程可能触发系统权限确认。
+- 自动准备 Go 模块、前端 npm 依赖、Task 和项目本地 Wails CLI，并生成前端绑定。
+- Task/Wails 等项目工具安装在项目 `.tools` 目录，不污染系统全局环境。
+
+也可以在已有环境下通过 PowerShell 执行 `scripts/setup.ps1`。
 
 启动桌面开发环境：
 
