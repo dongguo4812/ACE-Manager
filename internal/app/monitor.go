@@ -28,7 +28,11 @@ func(s *Service)StartProcessMonitor()error{
   if len(s.monitorStatus.Events)>1000{s.monitorStatus.Events=append([]processwatch.Event(nil),s.monitorStatus.Events[len(s.monitorStatus.Events)-1000:]...)}
   applyProcessEvent(&s.monitorStatus,event)
   s.monitorMu.Unlock()
-  if event.Type=="stop" { s.cleanupExitedPriorityRecord(event) } else if event.Type=="start"||event.Type=="snapshot" { go s.applyPersistedPriorityPolicy(event) }
+  if event.Type=="stop" {
+   if strings.EqualFold(event.ProcessName,"SGuard64.exe") { s.cleanupExitedPriorityRecord(event) }
+  } else if (event.Type=="start"||event.Type=="snapshot") && strings.EqualFold(event.ProcessName,"SGuard64.exe") && strings.TrimSpace(event.ExecutablePath)!="" {
+   go s.applyPersistedPriorityPolicy(event)
+  }
   s.logger.Info("捕获进程生命周期事件","event_type",event.Type,"process_name",event.ProcessName,"pid",event.ProcessID,"parent_pid",event.ParentProcessID,"path",event.ExecutablePath,"timestamp",event.Timestamp)
  },func(watchErr error){
   s.monitorMu.Lock();s.monitorStatus.Error=watchErr.Error();s.monitorStatus.State="error";s.monitorMu.Unlock()
