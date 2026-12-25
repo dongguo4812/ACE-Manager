@@ -35,6 +35,20 @@ jobs:
         with:
           ref: ${{ inputs.source_ref || inputs.tag || github.ref }}
 
+      - name: Validate release tag
+        if: github.event_name == 'workflow_dispatch'
+        shell: powershell
+        run: |
+          $tag = $env:RELEASE_TAG
+          git ls-remote --exit-code --tags origin "refs/tags/$tag" *> $null
+          $result = $LASTEXITCODE
+          if ($result -eq 0) {
+            throw "Release tag '$tag' already exists. Choose a new version tag; existing tags are never moved or overwritten."
+          }
+          if ($result -ne 2) {
+            throw "Unable to verify whether release tag '$tag' already exists."
+          }
+
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
@@ -129,6 +143,8 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           name: ACE Manager ${{ env.RELEASE_TAG }}
+          tag_name: ${{ env.RELEASE_TAG }}
+          target_commitish: ${{ inputs.source_ref || github.sha }}
           generate_release_notes: true
           make_latest: true
           files: |
