@@ -105,6 +105,14 @@ func New(logger *logging.Logger, appDir, version string) (*Service, error) {
 	if err := os.MkdirAll(appDir, 0700); err != nil {
 		return nil, fmt.Errorf("create application data directory: %w", err)
 	}
+	// Migrate data from the previous per-user location without overwriting files
+	// already present beside the executable. This preserves manual ACE verification.
+	if userConfigDir, configErr := os.UserConfigDir(); configErr == nil {
+		legacyDir := filepath.Join(userConfigDir, "ACE Manager")
+		if err := migrateLegacyApplicationData(legacyDir, appDir); err != nil {
+			logger.Warn("迁移旧版应用数据失败", "source", legacyDir, "destination", appDir, "error", err)
+		}
+	}
 	settingsPath := filepath.Join(appDir, "settings.json")
 	settings := appSettings{LogRetentionDays: 30}
 	data, err := os.ReadFile(settingsPath)
@@ -154,4 +162,37 @@ func (s *Service) SetMinimizeToTrayChanged(callback func(bool)) {
 	s.mu.Lock()
 	s.minimizeToTrayChanged = callback
 	s.mu.Unlock()
+}
+
+// migrateLegacyApplicationData copies known persistent files from the former
+// per-user directory only when the executable-side destination does not exist.
+func migrateLegacyApplicationData(legacyDir, appDir string) error {
+	if filepath.Clean(legacyDir) == filepath.Clean(appDir) {
+		return nil
+	}
+	for _, name := range []string{"settings.json", "ace-instances.json", "priority-restore.json", "priority-policies.json"} {
+		source := filepath.Join(legacyDir, name)
+		destination := filepath.Join(appDir, name)
+		if _, err := os.Stat(destination); err == nil {
+			continue
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("检查目标文件 %s 失败: %w", destination, err)
+		}
+		data, err := os.ReadFile(source)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("读取旧文件 %s 失败: %w", source, err)
+		}
+		temporary := destination + ".migration.tmp"
+		if err = os.WriteFile(temporary, data, 0600); err != nil {
+			return fmt.Errorf("写入迁移文件 %s 失败: %w", temporary, err)
+		}
+		if err = os.Rename(temporary, destination); err != nil {
+			_ = os.Remove(temporary)
+			return fmt.Errorf("保存迁移文件 %s 失败: %w", destination, err)
+		}
+	}
+	return nil
 }
