@@ -7,7 +7,7 @@ type ScanStatus={id:string;state:string;currentPath:string;scannedDirectories:nu
 type ProcessEvent={type:string;processName:string;processId:number;parentProcessId:number;parentProcessName:string;parentExecutablePath:string;executablePath:string;timestamp:string};
 type MonitorStatus={state:string;startedAt:string;events:ProcessEvent[];activeProcesses:ProcessEvent[];error:string};
 type ACEProcessPriority={processName:string;processId:number;priorityClass:number;priorityManaged:boolean;error:string};
-type UpdateInfo={currentVersion:string;hasRelease:boolean;latestVersion:string;releaseName:string;releaseNotes:string;releaseUrl:string;publishedAt:string;updateAvailable:boolean};
+type UpdateInfo={currentVersion:string;hasRelease:boolean;latestVersion:string;releaseName:string;releaseNotes:string;releaseUrl:string;publishedAt:string;updateAvailable:boolean;currentNewer:boolean};
 const activePage=ref<PageKey>("overview"),retentionDays=ref(30),logDirectory=ref(""),autoStartMonitor=ref(false),launchAtLogin=ref(false),minimizeToTray=ref(false),saving=ref(false),settingsMessage=ref(""),settingsError=ref(false),customRoot=ref(""),scanRoots=ref<string[]>([]),scanStatus=ref<ScanStatus|null>(null),scanError=ref("");
 const priorityMeasurements=ref<ACEProcessPriority[]>([]),priorityError=ref(""),priorityLoading=ref(false),priorityBusyPid=ref(0),priorityMessage=ref("");
 const currentAppVersion=ref(""),updateInfo=ref<UpdateInfo|null>(null),updateChecking=ref(false),updateError=ref(""),updateCheckedAt=ref("");const scanning=computed(()=>scanStatus.value?.state==="running");const monitorStatus=ref<MonitorStatus>({state:"stopped",startedAt:"",events:[],activeProcesses:[],error:""});let pollHandle:ReturnType<typeof setInterval>|undefined;let monitorPollHandle:ReturnType<typeof setInterval>|undefined;
@@ -140,7 +140,7 @@ async function copyPath(path:string){try{await navigator.clipboard.writeText(pat
 <div v-if="updateInfo.releaseNotes" class="update-notes">{{updateInfo.releaseNotes}}</div>
 <a v-if="updateInfo.releaseUrl" class="text-action" :href="updateInfo.releaseUrl" target="_blank" rel="noopener noreferrer">打开下载页面</a>
 </div>
-<div v-else-if="updateInfo&&updateInfo.hasRelease" class="save-message">当前已是最新正式版本（{{updateInfo.latestVersion}}）。</div>
+<div v-else-if="updateInfo&&updateInfo.hasRelease" class="save-message">{{updateInfo.currentNewer?"当前版本高于 GitHub 最新正式版本":"当前已是最新正式版本"}}（{{updateInfo.latestVersion}}）。</div>
 </article>
 <div class="section-heading"><div><h2>日志管理</h2><p>日志文件与保留策略。</p></div></div>
 <article class="settings-card">
