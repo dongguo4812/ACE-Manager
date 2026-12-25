@@ -31,13 +31,14 @@ $stopFile = $env:ACE_MANAGER_STOP_FILE
 # while the consumer handles one event per second; that backlog grows without bound.
 $targetNames = @('RiotClientServices.exe','RiotClientUx.exe','LeagueClient.exe','LeagueClientUx.exe','League of Legends.exe','SGuard64.exe','SGuardSvc64.exe')
 $targetFilter = ($targetNames | ForEach-Object { "ProcessName = '$_'" }) -join ' OR '
+$processFilter = ($targetNames | ForEach-Object { "Name = '$_'" }) -join ' OR '
 Register-WmiEvent -Query ('SELECT * FROM Win32_ProcessStartTrace WHERE ' + $targetFilter) -SourceIdentifier $startId | Out-Null
 Register-WmiEvent -Query ('SELECT * FROM Win32_ProcessStopTrace WHERE ' + $targetFilter) -SourceIdentifier $stopId | Out-Null
 [pscustomobject]@{ type = 'ready'; processName = 'ACE-WMI'; processId = [uint32]$PID; parentProcessId = [uint32]0; executablePath = ''; timestamp = [DateTime]::UtcNow.ToString('o') } | ConvertTo-Json -Compress | ForEach-Object { [Console]::Out.WriteLine($_) }
 [Console]::Out.Flush()
 # Capture a point-in-time baseline after subscriptions are registered. These records are snapshots, not process-start events.
 try {
-  $current = Get-CimInstance -ClassName Win32_Process -Filter $targetFilter -ErrorAction Stop
+  $current = Get-CimInstance -ClassName Win32_Process -Filter $processFilter -ErrorAction Stop
   foreach ($proc in $current) {
     $parentName = ''
     $parentPath = ''
