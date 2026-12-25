@@ -121,7 +121,7 @@ jobs:
           New-Item -ItemType Directory -Force -Path $stage | Out-Null
           Copy-Item "dist/ACE-Manager.exe" $stage
           Copy-Item "README.md" $stage
-          New-Item -ItemType File -Path (Join-Path $stage ".ace-manager-portable") -Force | Out-Null
+          New-Item -ItemType File -Path (Join-Path $stage "ACE-Manager.portable") -Force | Out-Null
           $zip = "dist/ACE-Manager-v$version-windows-x64.zip"
           Compress-Archive -Path (Join-Path $stage "*") -DestinationPath $zip -Force
 
