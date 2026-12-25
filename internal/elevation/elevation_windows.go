@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -161,6 +162,20 @@ func enableDebugPrivilege() error {
  return nil
 }
 
+const gameACEExecutable = `D:\WeGameApps\英雄联盟（含经典模式）\Game\AntiCheatExpert\SGuard\x64\SGuard64.exe`
+
+// launchGameACE 只启动预先固定的游戏盘 ACE 路径，不接受前端传入任意可执行文件。
+func launchGameACE() error {
+	info, err := os.Stat(gameACEExecutable)
+	if err != nil { return fmt.Errorf("目标文件不可访问: %w", err) }
+	if !info.Mode().IsRegular() { return fmt.Errorf("目标路径不是普通文件") }
+	cmd := exec.Command(gameACEExecutable)
+	cmd.Dir = filepath.Dir(gameACEExecutable)
+	if err := cmd.Start(); err != nil { return fmt.Errorf("创建 ACE 进程失败: %w", err) }
+	if err := cmd.Process.Release(); err != nil { return fmt.Errorf("释放 ACE 进程句柄失败: %w", err) }
+	return nil
+}
+
 func serveHelper(conn net.Conn) error {
 	reader := bufio.NewReader(conn)
 	decoder := json.NewDecoder(reader)
@@ -184,18 +199,78 @@ func serveHelper(conn net.Conn) error {
 				res.OK = false
 				break
 			}
+			// 同一 Riot 启动会话只触发一次；延迟短暂等待初始快照到齐，
+			// 避免 ACE 已经运行但其快照事件尚未到达时重复启动。
+			var aceStateMu sync.Mutex
+			activeProcesses := map[uint32]processwatch.Event{}
+			activeRiot := map[uint32]bool{}
+			aceLaunchAttempted := false
+			sessionGeneration := uint64(0)
+			sendDiagnostic := func(detail string) {
+				event := processwatch.Event{Type: "diagnostic", ProcessName: "ACE-AutoStart", ProcessID: 1, Timestamp: time.Now().UTC().Format(time.RFC3339Nano), Detail: detail}
+				select { case events <- event: default: }
+			}
 			var startErr error
 			monitor, startErr = processwatch.Start(context.Background(), func(event processwatch.Event) {
-				select {
-				case events <- event:
-				default:
+				shouldLaunch := false
+				var generation uint64
+				aceStateMu.Lock()
+				switch event.Type {
+				case "start", "snapshot":
+					activeProcesses[event.ProcessID] = event
+					if strings.EqualFold(event.ProcessName, "RiotClientServices.exe") {
+						if len(activeRiot) == 0 { sessionGeneration++ }
+						activeRiot[event.ProcessID] = true
+						if !aceLaunchAttempted {
+							aceLaunchAttempted = true
+							shouldLaunch = true
+							generation = sessionGeneration
+						}
+					}
+				case "stop":
+					if current, ok := activeProcesses[event.ProcessID]; ok && strings.EqualFold(current.ProcessName, event.ProcessName) {
+						delete(activeProcesses, event.ProcessID)
+					}
+					if strings.EqualFold(event.ProcessName, "RiotClientServices.exe") {
+						delete(activeRiot, event.ProcessID)
+						if len(activeRiot) == 0 {
+							aceLaunchAttempted = false
+							sessionGeneration++
+						}
+					}
 				}
+				aceStateMu.Unlock()
+				if shouldLaunch {
+					go func(expectedGeneration uint64) {
+						time.Sleep(1200 * time.Millisecond)
+						aceStateMu.Lock()
+						if sessionGeneration != expectedGeneration || len(activeRiot) == 0 {
+							aceStateMu.Unlock()
+							return
+						}
+					alreadyRunning := false
+					for _, active := range activeProcesses {
+						if strings.EqualFold(active.ProcessName, "SGuard64.exe") && strings.EqualFold(filepath.Clean(active.ExecutablePath), filepath.Clean(gameACEExecutable)) {
+							alreadyRunning = true
+							break
+						}
+					}
+					aceStateMu.Unlock()
+					if alreadyRunning {
+						sendDiagnostic("检测到 RiotClientServices.exe；指定游戏盘 ACE 已在运行，跳过重复启动")
+						return
+					}
+					if err := launchGameACE(); err != nil {
+						sendDiagnostic("检测到 RiotClientServices.exe，但启动游戏盘 ACE 失败: " + err.Error())
+						return
+					}
+					sendDiagnostic("检测到 RiotClientServices.exe，已请求启动游戏盘 ACE: " + gameACEExecutable)
+				}(generation)
+				}
+				select { case events <- event: default: }
 			}, func(watchErr error) {
 				event := processwatch.Event{Type: "diagnostic", ProcessName: "ACE-WMI", ProcessID: 1, Timestamp: time.Now().UTC().Format(time.RFC3339Nano), Detail: watchErr.Error()}
-				select {
-				case events <- event:
-				default:
-				}
+				select { case events <- event: default: }
 			})
 			if startErr != nil {
 				res.OK = false
