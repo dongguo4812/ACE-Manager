@@ -101,7 +101,7 @@ func(s *AppService)StartProcessMonitor()error{
  s.monitorStatus=ProcessMonitorStatus{State:"starting",StartedAt:time.Now().UTC().Format(time.RFC3339Nano),Events:[]processwatch.Event{},ActiveProcesses:[]processwatch.Event{}}
  s.monitorMu.Unlock()
  monitor,err:=elevation.StartProcessMonitor(context.Background(),func(event processwatch.Event){
-  if event.Type=="diagnostic"{s.logger.Warn("进程监控诊断信息","detail",event.Detail);return}
+  if event.Type=="diagnostic"{if event.ProcessName=="ACE-AutoStart"{if strings.Contains(event.Detail,"失败")||strings.Contains(event.Detail,"无法定位"){s.logger.Warn("游戏盘 ACE 自动启动异常","detail",event.Detail)}else{s.logger.Info("游戏盘 ACE 自动启动状态","detail",event.Detail)}}else{s.logger.Warn("进程监控诊断信息","detail",event.Detail)};return}
   if event.Type=="ready"{
   s.monitorMu.Lock();s.monitorStatus.State="running";s.monitorMu.Unlock()
   s.logger.Info("WMI 进程监听订阅已就绪","listener_pid",event.ProcessID)
