@@ -127,14 +127,14 @@ func runNativeWMIMonitor(ctx context.Context, onEvent func(Event), onError func(
 
 	nextReconcile := time.Now().Add(5 * time.Second)
 	for ctx.Err() == nil {
-		if err := consumeProcessEvent(startSource, "start", cache, emit); err != nil {
+		if err := consumeProcessEvent(startSource.IDispatch, "start", cache, emit); err != nil {
 			if ctx.Err() != nil { return }
 			if !isWBEMTimeout(err) {
 				if onError != nil { onError(fmt.Errorf("读取 WMI 进程启动事件失败: %w", err)) }
 				return
 			}
 		}
-		if err := consumeProcessEvent(stopSource, "stop", cache, emit); err != nil {
+		if err := consumeProcessEvent(stopSource.IDispatch, "stop", cache, emit); err != nil {
 			if ctx.Err() != nil { return }
 			if !isWBEMTimeout(err) {
 				if onError != nil { onError(fmt.Errorf("读取 WMI 进程退出事件失败: %w", err)) }
