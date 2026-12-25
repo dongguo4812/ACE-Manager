@@ -5,7 +5,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/dongguo4812/ACE-Manager/internal/updater"
 )
 
 // UpdateInfo is the latest release metadata shown by the settings page.
