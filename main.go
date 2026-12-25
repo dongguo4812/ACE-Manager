@@ -43,16 +43,13 @@ func main() {
 	}
 	defer releaseInstance()
 
-	dataDir, err := os.UserConfigDir()
-	if err != nil {
-		log.Fatalf("resolve user config directory: %v", err)
-	}
-	appDir := filepath.Join(dataDir, "ACE Manager")
-
 	projectDir, err := resolveProjectDirectory()
 	if err != nil {
-		log.Fatalf("resolve project directory for logs: %v", err)
+		log.Fatalf("resolve application directory: %v", err)
 	}
+	// All persistent application data stays beside the executable/repository.
+	// Do not silently fall back to the Windows user profile or another drive.
+	appDir := filepath.Join(projectDir, "config")
 	logDir := filepath.Join(projectDir, "logs")
 
 	logger, err := logging.New(logDir, 30)
