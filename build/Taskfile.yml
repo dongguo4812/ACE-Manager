@@ -38,7 +38,7 @@ tasks:
     generates:
       - frontend/bindings/**/*
     cmds:
-      - powershell.exe -NoProfile -Command "if (-not (Test-Path '.tools/bin/wails3.exe')) { Write-Error '未找到 Wails CLI。请先运行 task setup。'; exit 1 }; & '.tools/bin/wails3.exe' generate bindings -f '{{.BUILD_FLAGS}}' -clean=true -ts; exit $LASTEXITCODE"
+      - powershell.exe -NoProfile -Command "if (-not (Test-Path '.tools/bin/wails3.exe')) { Write-Error '未找到 Wails CLI。请先运行 task setup。'; exit 1 }; & '.tools/bin/wails3.exe' generate bindings -ts; exit $LASTEXITCODE"
 
   dev:frontend:
     summary: Run the Vite development server using existing Wails bindings
