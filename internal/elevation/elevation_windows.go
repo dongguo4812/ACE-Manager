@@ -242,7 +242,7 @@ func serveHelper(conn net.Conn) error {
 				aceStateMu.Unlock()
 				if shouldLaunch {
 					go func(expectedGeneration uint64) {
-						time.Sleep(1200 * time.Millisecond)
+						time.Sleep(2500 * time.Millisecond)
 						aceStateMu.Lock()
 						if sessionGeneration != expectedGeneration || len(activeRiot) == 0 {
 							aceStateMu.Unlock()
