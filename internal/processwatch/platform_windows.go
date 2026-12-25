@@ -138,7 +138,7 @@ func runNativeWMIMonitor(ctx context.Context, onEvent func(Event), onError func(
 			initialized = true
 		}
 
-		nextReconcile := time.Now().Add(5 * time.Second)
+		nextReconcile := time.Now().Add(1 * time.Second)
 		var watchErr error
 		for ctx.Err() == nil {
 			if err := consumeProcessEvent(startSource.IDispatch, "start", cache, emit); err != nil {
@@ -160,7 +160,7 @@ func runNativeWMIMonitor(ctx context.Context, onEvent func(Event), onError func(
 				}
 			}
 			if time.Now().After(nextReconcile) {
-				nextReconcile = time.Now().Add(5 * time.Second)
+				nextReconcile = time.Now().Add(1 * time.Second)
 				if err := reconcileProcesses(cache, emit); err != nil {
 					emitDiagnostic("进程快照校准失败: " + err.Error())
 				}
