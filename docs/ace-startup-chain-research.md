@@ -47,7 +47,7 @@
 
 ## 当前结论
 
-1. 本项目采用明确的单游戏路径策略：监测到 `RiotClientServices.exe` 启动/当前存在时，尝试启动 `D:\WeGameApps\英雄联盟（含经典模式）\Game\AntiCheatExpert\SGuard\x64\SGuard64.exe`。
+1. 本项目采用明确的单游戏路径策略：监测到 `RiotClientServices.exe` 启动/当前存在时，尝试启动 `<游戏根目录>\Game\AntiCheatExpert\SGuard\x64\SGuard64.exe`。
 2. 自动启动目标固定在管理员 Helper 内，不接受前端传入任意可执行文件；使用监控已经建立的管理员 Helper，不为每次触发重复请求 UAC。
 3. 同一 Riot 客户端会话只尝试一次；监控快照确认目标路径 ACE 已运行时跳过。目标文件不存在、无法启动或已在运行都会产生诊断记录。
 4. 启动请求成功仅代表 Windows 接受了进程创建请求，不证明 `SGuardSvc64.exe` 已运行、驱动已加载或 ACE 初始化成功。
@@ -55,8 +55,8 @@
 
 ## Windows 实机验证计划
 
-1. 确认监控已启动且目标文件存在，随后启动 WeGame/Riot 客户端。
-2. 验证检测到 `RiotClientServices.exe` 后是否创建指定路径的 `SGuard64.exe` 进程，并核对实际映像路径、PID、父 PID 和时间。
+1. 确认监控已启动，随后从 WeGame/Riot 启动客户端；验证程序能从实际 Riot/父进程路径解析正确游戏根目录。
+2. 验证检测到 `RiotClientServices.exe` 后是否创建动态解析出的游戏目录 `SGuard64.exe` 进程，并核对实际映像路径、PID、父 PID 和时间。
 3. 重复触发同一 Riot 会话，确认不会重复启动；在目标 ACE 已经运行时启动 Riot，确认会跳过。
 4. 关闭全部 Riot 客户端进程后重新启动，确认新会话可以再次触发。
 5. 分别测试目标文件缺失、启动失败等异常，确认日志能说明原因且不会误报 ACE 初始化成功。
@@ -64,6 +64,6 @@
 
 ## 实现边界
 
-- 自动启动只针对用户明确指定的游戏盘 ACE 路径，不扫描后任意选择其他实例。
+- 自动启动以触发本次事件的 `RiotClientServices.exe` 映像路径和父进程映像路径为依据，向上有限层级查找包含 `Game\AntiCheatExpert\SGuard\x64\SGuard64.exe` 的游戏根目录；不写死盘符或 WeGame 安装目录。
 - 不终止系统已有 ACE，不修改服务或驱动，不绕过反作弊校验。
 - “进程已启动”“服务正在运行”“驱动已加载”“ACE 初始化成功”必须是不同状态；缺乏直接证据时显示“未知”。
