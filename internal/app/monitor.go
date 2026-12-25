@@ -8,6 +8,7 @@ import (
  "time"
  "github.com/dongguo4812/ACE-Manager/internal/elevation"
  "github.com/dongguo4812/ACE-Manager/internal/processwatch"
+	"github.com/dongguo4812/ACE-Manager/internal/priority"
 )
 
 const maxMonitorEvents = 200
@@ -42,10 +43,14 @@ func(s *Service)StartProcessMonitor()error{
   } else if (event.Type=="start"||event.Type=="snapshot") && strings.EqualFold(event.ProcessName,"SGuard64.exe") && strings.TrimSpace(event.ExecutablePath)!="" {
    go s.applyPersistedPriorityPolicy(event)
   }
+  if event.Type=="start"||event.Type=="snapshot"||event.Type=="stop" {
+   s.syncTFTClientPriority()
+  }
   s.logger.Info("捕获进程生命周期事件","event_type",event.Type,"process_name",event.ProcessName,"pid",event.ProcessID,"parent_pid",event.ParentProcessID,"path",event.ExecutablePath,"timestamp",event.Timestamp)
  },func(watchErr error){
   s.monitorMu.Lock();s.monitorStatus.Error=watchErr.Error();s.monitorStatus.State="error";s.monitorMu.Unlock()
   s.logger.Error("进程监听器异常","error",watchErr)
+  s.restoreTFTClientPriorities()
  })
  if err!=nil{s.monitorMu.Lock();s.monitorStatus.State="error";s.monitorStatus.Error=err.Error();s.monitorMu.Unlock();s.logger.Error("启动进程监控失败","error",err);return err}
  s.monitorMu.Lock();s.processMonitor=monitor;s.monitorMu.Unlock()
@@ -65,9 +70,10 @@ func(s *Service)GetProcessMonitorStatus()ProcessMonitorStatus{
 // StopProcessMonitor 停止 WMI 事件订阅并等待原生监听线程退出。
 func(s *Service)StopProcessMonitor()error{
  s.monitorMu.Lock();monitor:=s.processMonitor
- if monitor==nil{s.monitorStatus.State="stopped";s.monitorStatus.ActiveProcesses=[]processwatch.Event{};s.monitorMu.Unlock();return nil}
+ if monitor==nil{s.monitorStatus.State="stopped";s.monitorMu.Unlock();s.restoreTFTClientPriorities();s.monitorMu.Lock();s.monitorStatus.ActiveProcesses=[]processwatch.Event{};s.monitorMu.Unlock();return nil}
  s.monitorStatus.State="stopping";s.monitorMu.Unlock()
  monitor()
+ s.restoreTFTClientPriorities()
  s.monitorMu.Lock();s.processMonitor=nil;s.monitorStatus.State="stopped";s.monitorStatus.ActiveProcesses=[]processwatch.Event{};s.monitorMu.Unlock()
  s.logger.Info("进程生命周期监控已停止")
  return nil
@@ -105,6 +111,171 @@ func applyProcessEvent(status *ProcessMonitorStatus,event processwatch.Event){
  }
 }
 
+
+// syncTFTClientPriority 仅在独立 TFT 游戏进程运行期间降低 LOL 客户端优先级。
+func (s *Service) syncTFTClientPriority() {
+ s.monitorMu.RLock()
+ active := append([]processwatch.Event(nil), s.monitorStatus.ActiveProcesses...)
+ s.monitorMu.RUnlock()
+
+ tftRunning := false
+ clients := make(map[uint32]processwatch.Event)
+ for _, event := range active {
+  if strings.EqualFold(event.ProcessName, "TFTClient-Win64-Shipping.exe") {
+   tftRunning = true
+  }
+  if strings.EqualFold(event.ProcessName, "LeagueClient.exe") && event.ProcessID != 0 {
+   clients[event.ProcessID] = event
+  }
+ }
+ if tftRunning {
+  s.lowerTFTCompanionClientPriority(clients)
+  return
+ }
+ s.restoreTFTClientPriorities()
+}
+
+// lowerTFTCompanionClientPriority 将运行中的 LeagueClient.exe 调整为低于正常，
+// 只使用已经建立的管理员会话，不会因自动优化再次弹出 UAC。
+func (s *Service) lowerTFTCompanionClientPriority(clients map[uint32]processwatch.Event) {
+ if len(clients) == 0 {
+  return
+ }
+ s.priorityMu.Lock()
+ defer s.priorityMu.Unlock()
+ if s.priorityRestore == nil {
+  s.priorityRestore = make(map[uint32]priorityRestoreRecord)
+ }
+ for pid, event := range clients {
+  if record, exists := s.priorityRestore[pid]; exists {
+   if !strings.EqualFold(record.ProcessName, "LeagueClient.exe") {
+    continue
+   }
+   state, err := elevation.ReadPriorityIfConnected(pid)
+   if err != nil {
+    s.logger.Warn("读取 LOL 客户端优先级失败，暂不重复调整", "pid", pid, "error", err)
+    continue
+   }
+   if state.CreationTime100ns != record.CreationTime100ns {
+    delete(s.priorityRestore, pid)
+    if err = s.persistPriorityRecordsLocked(); err != nil {
+     s.logger.Error("清理过期 LOL 客户端优先级记录失败", "pid", pid, "error", err)
+    }
+   } else if state.PriorityClass == record.AppliedPriority &&
+    strings.EqualFold(filepath.Clean(state.ExecutablePath), filepath.Clean(record.ExecutablePath)) {
+    continue
+   } else {
+    delete(s.priorityRestore, pid)
+    if err = s.persistPriorityRecordsLocked(); err != nil {
+     s.logger.Error("清理外部修改的 LOL 客户端优先级记录失败", "pid", pid, "error", err)
+    }
+    s.logger.Warn("LOL 客户端优先级已被外部修改，不覆盖该修改", "pid", pid, "current_priority", state.PriorityClass)
+    continue
+   }
+  }
+
+  state, err := elevation.ReadPriorityIfConnected(pid)
+  if err != nil {
+   s.logger.Warn("读取 LOL 客户端优先级失败，跳过自动优化", "pid", pid, "error", err)
+   continue
+  }
+  if state.ExecutablePath == "" || !strings.EqualFold(filepath.Base(state.ExecutablePath), "LeagueClient.exe") {
+   s.logger.Warn("LOL 客户端映像名称不匹配，跳过自动优化", "pid", pid, "path", state.ExecutablePath)
+   continue
+  }
+  if event.ExecutablePath != "" && !strings.EqualFold(filepath.Clean(event.ExecutablePath), filepath.Clean(state.ExecutablePath)) {
+   s.logger.Warn("LOL 客户端映像路径与监控记录不一致，跳过自动优化", "pid", pid)
+   continue
+  }
+  if state.PriorityClass == priority.PriorityBelowNormal {
+   continue
+  }
+  if state.PriorityClass != priority.PriorityNormal && state.PriorityClass != priority.PriorityAboveNormal {
+   s.logger.Warn("LOL 客户端当前为特殊优先级，跳过自动优化", "pid", pid, "priority", state.PriorityClass)
+   continue
+  }
+
+  record := priorityRestoreRecord{
+   PID: pid,
+   ProcessName: event.ProcessName,
+   ExecutablePath: state.ExecutablePath,
+   CreationTime100ns: state.CreationTime100ns,
+   OriginalPriority: state.PriorityClass,
+   AppliedPriority: priority.PriorityBelowNormal,
+   AppliedAt: time.Now().UTC().Format(time.RFC3339Nano),
+  }
+  s.priorityRestore[pid] = record
+  if err = s.persistPriorityRecordsLocked(); err != nil {
+   delete(s.priorityRestore, pid)
+   s.logger.Error("保存 LOL 客户端原优先级失败，取消自动调整", "pid", pid, "error", err)
+   continue
+  }
+  if err = elevation.RestorePriorityClass(pid, state.CreationTime100ns, priority.PriorityBelowNormal); err != nil {
+   delete(s.priorityRestore, pid)
+   if persistErr := s.persistPriorityRecordsLocked(); persistErr != nil {
+    s.logger.Error("清理未应用的 LOL 客户端优先级记录失败", "pid", pid, "error", persistErr)
+   }
+   s.logger.Warn("自动降低 LOL 客户端优先级失败", "pid", pid, "error", err)
+   continue
+  }
+  s.logger.Info("检测到 TFT 游戏进程，已将 LOL 客户端调整为低于正常优先级", "pid", pid, "path", state.ExecutablePath, "original_priority", state.PriorityClass, "applied_priority", priority.PriorityBelowNormal)
+ }
+}
+
+// restoreTFTClientPriorities 在 TFT 结束、进程监控停止或监听异常时恢复 LOL 客户端原优先级。
+func (s *Service) restoreTFTClientPriorities() {
+ s.monitorMu.RLock()
+ activeClients := make(map[uint32]struct{})
+ for _, event := range s.monitorStatus.ActiveProcesses {
+  if strings.EqualFold(event.ProcessName, "LeagueClient.exe") {
+   activeClients[event.ProcessID] = struct{}{}
+  }
+ }
+ s.monitorMu.RUnlock()
+
+ s.priorityMu.Lock()
+ defer s.priorityMu.Unlock()
+ changed := false
+ for pid, record := range s.priorityRestore {
+  if !strings.EqualFold(record.ProcessName, "LeagueClient.exe") {
+   continue
+  }
+  if _, active := activeClients[pid]; !active {
+   delete(s.priorityRestore, pid)
+   changed = true
+   s.logger.Info("LOL 客户端已退出，清理其自动优先级恢复记录", "pid", pid)
+   continue
+  }
+  state, err := elevation.ReadPriorityIfConnected(pid)
+  if err != nil {
+   s.logger.Warn("恢复 LOL 客户端原优先级失败，保留恢复记录以便重试", "pid", pid, "error", err)
+   continue
+  }
+  if state.CreationTime100ns != record.CreationTime100ns ||
+   !strings.EqualFold(filepath.Clean(state.ExecutablePath), filepath.Clean(record.ExecutablePath)) {
+   delete(s.priorityRestore, pid)
+   changed = true
+   s.logger.Warn("跳过 LOL 客户端优先级恢复：进程身份已变化", "pid", pid)
+   continue
+  }
+  if state.PriorityClass == record.AppliedPriority {
+   if err = elevation.RestorePriorityClass(pid, record.CreationTime100ns, record.OriginalPriority); err != nil {
+    s.logger.Warn("恢复 LOL 客户端原优先级失败，保留恢复记录以便重试", "pid", pid, "error", err)
+    continue
+   }
+   s.logger.Info("已恢复 LOL 客户端原优先级", "pid", pid, "priority", record.OriginalPriority)
+  } else {
+   s.logger.Warn("跳过 LOL 客户端优先级恢复：当前值已被外部修改", "pid", pid, "current_priority", state.PriorityClass)
+  }
+  delete(s.priorityRestore, pid)
+  changed = true
+ }
+ if changed {
+  if err := s.persistPriorityRecordsLocked(); err != nil {
+   s.logger.Error("保存 LOL 客户端优先级恢复记录失败", "error", err)
+  }
+ }
+}
 
 // cleanupExitedPriorityRecord 清理已退出进程的持久化优先级恢复记录，不触发 UAC。
 func(s *Service)cleanupExitedPriorityRecord(event processwatch.Event){
