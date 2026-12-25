@@ -87,3 +87,4 @@ git push origin v0.1.0
 
 - [开发路线图](docs/development-roadmap.md)
 - [架构说明](docs/architecture.md)
+- [进程优先级管理说明](docs/priority-management.md)
