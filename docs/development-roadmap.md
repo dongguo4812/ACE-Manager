@@ -42,7 +42,7 @@
 
 ### 阶段 4：Riot 触发游戏盘 ACE 启动
 
-- 进程监控检测到 `RiotClientServices.exe` 的启动/当前快照后，管理员 Helper 会在短暂等待初始进程快照到齐后，尝试启动指定游戏目录中的 ACE：`D:\\WeGameApps\\英雄联盟（含经典模式）\\Game\\AntiCheatExpert\\SGuard\\x64\\SGuard64.exe`。
+- 进程监控检测到 `RiotClientServices.exe` 的启动/当前快照后，管理员 Helper 会在短暂等待初始进程快照到齐后，尝试启动指定游戏目录中的 ACE：`D:\WeGameApps\英雄联盟（含经典模式）\Game\AntiCheatExpert\SGuard\x64\SGuard64.exe`。
 - 启动目标在 Helper 内固定，不接受前端传入任意可执行文件；使用已有管理员 Helper，不为每次启动单独弹出 UAC。
 - 同一 Riot 进程会话只尝试一次；若事件快照已确认同一路径的 `SGuard64.exe` 正在运行，则跳过重复启动。Riot 会话全部退出后，下一次会话重新允许触发。
 - 启动结果写入进程监控诊断日志。启动命令成功只代表 Windows 接受了进程创建请求，不代表 ACE 服务、驱动或初始化已成功。
