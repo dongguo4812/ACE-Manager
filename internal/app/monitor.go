@@ -10,6 +10,16 @@ import (
  "github.com/dongguo4812/ACE-Manager/internal/processwatch"
 )
 
+const maxMonitorEvents = 200
+
+// appendRecentMonitorEvent 保留最近的有限数量事件，避免监控历史无限增长。
+func appendRecentMonitorEvent(status *ProcessMonitorStatus, event processwatch.Event) {
+ status.Events = append(status.Events, event)
+ if len(status.Events) > maxMonitorEvents {
+  status.Events = append([]processwatch.Event(nil), status.Events[len(status.Events)-maxMonitorEvents:]...)
+ }
+}
+
 // StartProcessMonitor 启动 Windows WMI 进程生命周期观察。
 func(s *Service)StartProcessMonitor()error{
  s.monitorMu.Lock()
@@ -25,7 +35,7 @@ func(s *Service)StartProcessMonitor()error{
   }
   s.monitorMu.Lock()
   s.monitorStatus.Events=append(s.monitorStatus.Events,event)
-  if len(s.monitorStatus.Events)>1000{s.monitorStatus.Events=append([]processwatch.Event(nil),s.monitorStatus.Events[len(s.monitorStatus.Events)-1000:]...)}
+  appendRecentMonitorEvent(&s.monitorStatus, event)
   applyProcessEvent(&s.monitorStatus,event)
   s.monitorMu.Unlock()
   if event.Type=="stop" {
@@ -150,7 +160,7 @@ func(s *Service)removeConfirmedExitedProcess(target processwatch.Event) {
   stopped.Timestamp = time.Now().UTC().Format(time.RFC3339Nano)
   applyProcessEvent(&s.monitorStatus, stopped)
   s.monitorStatus.Events = append(s.monitorStatus.Events, stopped)
-  if len(s.monitorStatus.Events) > 1000 { s.monitorStatus.Events = append([]processwatch.Event(nil), s.monitorStatus.Events[len(s.monitorStatus.Events)-1000:]...) }
+  appendRecentMonitorEvent(&s.monitorStatus, stopped)
  }
  s.monitorMu.Unlock()
  if found { s.cleanupExitedPriorityRecord(processwatch.Event{Type:"stop", ProcessID:target.ProcessID, ProcessName:target.ProcessName, Timestamp:time.Now().UTC().Format(time.RFC3339Nano)}) }
