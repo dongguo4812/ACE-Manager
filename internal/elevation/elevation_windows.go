@@ -162,15 +162,39 @@ func enableDebugPrivilege() error {
  return nil
 }
 
-const gameACEExecutable = `D:\WeGameApps\英雄联盟（含经典模式）\Game\AntiCheatExpert\SGuard\x64\SGuard64.exe`
+func activeRiotEvent(active map[uint32]processwatch.Event) (processwatch.Event, bool) {
+	for _, event := range active { return event, true }
+	return processwatch.Event{}, false
+}
 
-// launchGameACE 只启动预先固定的游戏盘 ACE 路径，不接受前端传入任意可执行文件。
-func launchGameACE() error {
-	info, err := os.Stat(gameACEExecutable)
+const gameACERelativePath = `Game\AntiCheatExpert\SGuard\x64\SGuard64.exe`
+
+// resolveGameACEExecutable 从实际 RiotClientServices.exe 及其父进程路径向上查找游戏根目录。
+func resolveGameACEExecutable(riotPath, parentPath string) (string, error) {
+	seeds := []string{riotPath, parentPath}
+	for _, seed := range seeds {
+		if strings.TrimSpace(seed) == "" { continue }
+		current := filepath.Clean(seed)
+		if filepath.Ext(current) != "" { current = filepath.Dir(current) }
+		for depth := 0; depth < 8; depth++ {
+			candidate := filepath.Join(current, filepath.FromSlash(gameACERelativePath))
+			info, err := os.Stat(candidate)
+			if err == nil && info.Mode().IsRegular() { return candidate, nil }
+			parent := filepath.Dir(current)
+			if parent == current { break }
+			current = parent
+		}
+	}
+	return "", fmt.Errorf("无法从 RiotClientServices.exe 或其父进程路径定位 %s；请确认 Riot 客户端位于游戏安装目录内，且游戏盘 ACE 文件存在", gameACERelativePath)
+}
+
+// launchGameACE 启动由本次 Riot 进程路径动态解析出的游戏目录 ACE。
+func launchGameACE(executable string) error {
+	info, err := os.Stat(executable)
 	if err != nil { return fmt.Errorf("目标文件不可访问: %w", err) }
 	if !info.Mode().IsRegular() { return fmt.Errorf("目标路径不是普通文件") }
-	cmd := exec.Command(gameACEExecutable)
-	cmd.Dir = filepath.Dir(gameACEExecutable)
+	cmd := exec.Command(executable)
+	cmd.Dir = filepath.Dir(executable)
 	if err := cmd.Start(); err != nil { return fmt.Errorf("创建 ACE 进程失败: %w", err) }
 	_ = cmd.Process.Release()
 	return nil
@@ -203,7 +227,7 @@ func serveHelper(conn net.Conn) error {
 			// 避免 ACE 已经运行但其快照事件尚未到达时重复启动。
 			var aceStateMu sync.Mutex
 			activeProcesses := map[uint32]processwatch.Event{}
-			activeRiot := map[uint32]bool{}
+			activeRiot := map[uint32]processwatch.Event{}
 			aceLaunchAttempted := false
 			sessionGeneration := uint64(0)
 			sendDiagnostic := func(detail string) {
@@ -220,7 +244,7 @@ func serveHelper(conn net.Conn) error {
 					activeProcesses[event.ProcessID] = event
 					if strings.EqualFold(event.ProcessName, "RiotClientServices.exe") {
 						if len(activeRiot) == 0 { sessionGeneration++ }
-						activeRiot[event.ProcessID] = true
+						activeRiot[event.ProcessID] = event
 						if !aceLaunchAttempted {
 							aceLaunchAttempted = true
 							shouldLaunch = true
@@ -248,24 +272,35 @@ func serveHelper(conn net.Conn) error {
 							aceStateMu.Unlock()
 							return
 						}
+					runtimeEvent, exists := activeRiotEvent(activeRiot)
+					if !exists {
+						aceStateMu.Unlock()
+						return
+					}
+					targetPath, resolveErr := resolveGameACEExecutable(runtimeEvent.ExecutablePath, runtimeEvent.ParentExecutablePath)
+					if resolveErr != nil {
+						aceStateMu.Unlock()
+						sendDiagnostic("检测到 RiotClientServices.exe，但无法定位对应游戏目录的 ACE: " + resolveErr.Error())
+						return
+					}
 					alreadyRunning := false
 					for _, active := range activeProcesses {
-						if strings.EqualFold(active.ProcessName, "SGuard64.exe") && strings.EqualFold(filepath.Clean(active.ExecutablePath), filepath.Clean(gameACEExecutable)) {
+						if strings.EqualFold(active.ProcessName, "SGuard64.exe") && strings.EqualFold(filepath.Clean(active.ExecutablePath), filepath.Clean(targetPath)) {
 							alreadyRunning = true
 							break
 						}
 					}
 					aceStateMu.Unlock()
 					if alreadyRunning {
-						sendDiagnostic("检测到 RiotClientServices.exe；指定游戏盘 ACE 已在运行，跳过重复启动")
+						sendDiagnostic("检测到 RiotClientServices.exe；对应游戏目录的 ACE 已在运行，跳过重复启动: " + targetPath)
 						return
 					}
-					if err := launchGameACE(); err != nil {
-						sendDiagnostic("检测到 RiotClientServices.exe，但启动游戏盘 ACE 失败: " + err.Error())
+					if err := launchGameACE(targetPath); err != nil {
+						sendDiagnostic("检测到 RiotClientServices.exe，但启动对应游戏目录 ACE 失败: " + err.Error())
 						return
 					}
-					sendDiagnostic("检测到 RiotClientServices.exe，已请求启动游戏盘 ACE: " + gameACEExecutable)
-				}(generation)
+					sendDiagnostic("检测到 RiotClientServices.exe，已请求启动对应游戏目录 ACE: " + targetPath)
+	}(generation)
 				}
 				select { case events <- event: default: }
 			}, func(watchErr error) {
