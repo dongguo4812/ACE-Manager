@@ -9,6 +9,7 @@ import (
 
 	"github.com/dongguo4812/ACE-Manager/internal/elevation"
 	"github.com/dongguo4812/ACE-Manager/internal/logging"
+	"github.com/dongguo4812/ACE-Manager/internal/singleinstance"
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
 )
@@ -28,6 +29,18 @@ func main() {
 		}
 		return
 	}
+
+	// GUI 主程序单实例限制；管理员 Helper 是独立工作进程，不参与此锁。
+	acquired, releaseInstance, instanceErr := singleinstance.Acquire()
+	if instanceErr != nil {
+		log.Fatalf("initialize single-instance guard: %v", instanceErr)
+	}
+	if !acquired {
+		log.Printf("ACE Manager 已经在运行，本次启动请求已忽略")
+		return
+	}
+	defer releaseInstance()
+
 	dataDir, err := os.UserConfigDir()
 	if err != nil {
 		log.Fatalf("resolve user config directory: %v", err)
