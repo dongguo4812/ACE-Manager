@@ -121,6 +121,7 @@ jobs:
           New-Item -ItemType Directory -Force -Path $stage | Out-Null
           Copy-Item "dist/ACE-Manager.exe" $stage
           Copy-Item "README.md" $stage
+          New-Item -ItemType File -Path (Join-Path $stage ".ace-manager-portable") -Force | Out-Null
           $zip = "dist/ACE-Manager-v$version-windows-x64.zip"
           Compress-Archive -Path (Join-Path $stage "*") -DestinationPath $zip -Force
 
@@ -138,6 +139,8 @@ jobs:
           $setupHash = (Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash.ToLowerInvariant()
           "$setupHash  $(Split-Path -Leaf $setup)" | Set-Content -LiteralPath "$setup.sha256" -Encoding ascii
 
+          @((Get-Content -LiteralPath "$zip.sha256" -Raw).Trim(), (Get-Content -LiteralPath "$setup.sha256" -Raw).Trim()) | Set-Content -LiteralPath "dist/SHA256SUMS" -Encoding ascii
+
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
@@ -151,3 +154,4 @@ jobs:
             dist/ACE-Manager-v*-windows-x64.zip.sha256
             dist/ACE-Manager-v*-windows-x64-Setup.exe
             dist/ACE-Manager-v*-windows-x64-Setup.exe.sha256
+            dist/SHA256SUMS
