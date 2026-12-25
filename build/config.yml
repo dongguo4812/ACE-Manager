@@ -1,0 +1,36 @@
+version: '3'
+
+info:
+  companyName: "ACE Manager"
+  productName: "ACE Manager"
+  productIdentifier: "com.dongguo4812.acemanager"
+  description: "ACE instance discovery and process monitoring"
+  copyright: "Copyright 2026 ACE Manager"
+  comments: "ACE Manager desktop application"
+  version: "0.1.0"
+
+dev_mode:
+  root_path: .
+  log_level: debug
+  debounce: 800
+  ignore:
+    dir:
+      - .git
+      - frontend/node_modules
+      - frontend/dist
+      - bin
+      - logs
+    file:
+      - .DS_Store
+      - .gitignore
+      - .gitkeep
+    watched_extension:
+      - "*.go"
+    git_ignore: true
+  executes:
+    - cmd: .\.tools\bin\wails3.exe task common:dev:frontend
+      type: background
+    - cmd: .\.tools\bin\wails3.exe task dev:build
+      type: blocking
+    - cmd: .\.tools\bin\wails3.exe task run
+      type: primary

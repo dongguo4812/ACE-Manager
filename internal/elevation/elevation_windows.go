@@ -1,0 +1,640 @@
+//go:build windows
+
+package elevation
+
+import (
+	"bufio"
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+	"unsafe"
+
+	"github.com/dongguo4812/ACE-Manager/internal/perfmeasure"
+	"github.com/dongguo4812/ACE-Manager/internal/processwatch"
+)
+
+const helperArgument = "--ace-elevated-helper"
+
+type request struct {
+	Command          string `json:"command"`
+	PID              uint32 `json:"pid,omitempty"`
+	CreationTime     uint64 `json:"creationTime,omitempty"`
+	PriorityClass    uint32 `json:"priorityClass,omitempty"`
+}
+
+type response struct {
+	OK     bool                 `json:"ok"`
+	Error  string               `json:"error,omitempty"`
+	Events []processwatch.Event `json:"events,omitempty"`
+	Priority *perfmeasure.PriorityState `json:"priority,omitempty"`
+}
+
+type connection struct {
+	conn net.Conn
+	enc  *json.Encoder
+	dec  *json.Decoder
+	mu   sync.Mutex
+}
+
+var shared struct {
+	mu sync.Mutex
+	c  *connection
+}
+
+type shellExecuteInfo struct {
+	cbSize       uint32
+	fMask        uint32
+	hwnd         uintptr
+	lpVerb       *uint16
+	lpFile       *uint16
+	lpParameters *uint16
+	lpDirectory  *uint16
+	nShow        int32
+	hInstApp     uintptr
+	lpIDList     uintptr
+	lpClass      *uint16
+	hkeyClass    uintptr
+	dwHotKey     uint32
+	hIcon        uintptr
+	hProcess     uintptr
+}
+
+var (
+	shell32             = syscall.NewLazyDLL("shell32.dll")
+	kernel32            = syscall.NewLazyDLL("kernel32.dll")
+	procShellExecuteExW = shell32.NewProc("ShellExecuteExW")
+	procCloseHandle     = kernel32.NewProc("CloseHandle")
+)
+
+func IsHelperMode() bool {
+	for _, arg := range os.Args[1:] {
+		if arg == helperArgument {
+			return true
+		}
+	}
+	return false
+}
+
+// RunHelperMode 是独立管理员辅助进程入口，不创建桌面窗口。
+func RunHelperMode() error {
+	address := argumentValue("--ace-helper-address=")
+	token := argumentValue("--ace-helper-token=")
+	if address == "" || token == "" {
+		return fmt.Errorf("管理员辅助进程启动参数不完整")
+	}
+	var conn net.Conn
+	var err error
+	deadline := time.Now().Add(5 * time.Minute)
+	for time.Now().Before(deadline) {
+		conn, err = net.DialTimeout("tcp", address, time.Second)
+		if err == nil {
+			break
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	if err != nil {
+		return fmt.Errorf("连接 ACE Manager 主进程失败: %w", err)
+	}
+	defer conn.Close()
+	if _, err = fmt.Fprintln(conn, token); err != nil {
+		return err
+	}
+	return serveHelper(conn)
+}
+
+func argumentValue(prefix string) string {
+	for _, arg := range os.Args[1:] {
+		if strings.HasPrefix(arg, prefix) {
+			return strings.TrimPrefix(arg, prefix)
+		}
+	}
+	return ""
+}
+
+type luid struct { LowPart uint32; HighPart int32 }
+type luidAndAttributes struct { Luid luid; Attributes uint32 }
+type tokenPrivileges struct { PrivilegeCount uint32; Privileges [1]luidAndAttributes }
+
+// enableDebugPrivilege 仅在受限的优先级操作中启用 SeDebugPrivilege。
+// 管理员令牌默认未必启用该特权；即使 UAC 已授权，OpenProcess 仍可能因此返回 Access Denied。
+func enableDebugPrivilege() error {
+ advapi32 := syscall.NewLazyDLL("advapi32.dll")
+ kernel32 := syscall.NewLazyDLL("kernel32.dll")
+ openToken := advapi32.NewProc("OpenProcessToken")
+ getTokenInfo := advapi32.NewProc("GetTokenInformation")
+ lookupPrivilege := advapi32.NewProc("LookupPrivilegeValueW")
+ adjustPrivileges := advapi32.NewProc("AdjustTokenPrivileges")
+ getCurrentProcess := kernel32.NewProc("GetCurrentProcess")
+ closeHandle := kernel32.NewProc("CloseHandle")
+ var token uintptr
+ process, _, _ := getCurrentProcess.Call()
+ ok, _, callErr := openToken.Call(process, 0x0008|0x0020, uintptr(unsafe.Pointer(&token)))
+ if ok == 0 { return fmt.Errorf("打开管理员令牌失败: %w", callErr) }
+ defer closeHandle.Call(token)
+ var elevation uint32
+ var returned uint32
+ ok, _, callErr = getTokenInfo.Call(token, 20, uintptr(unsafe.Pointer(&elevation)), unsafe.Sizeof(elevation), uintptr(unsafe.Pointer(&returned)))
+ if ok == 0 { return fmt.Errorf("检查管理员令牌失败: %w", callErr) }
+ if elevation == 0 { return fmt.Errorf("管理员辅助进程未获得提升令牌；拒绝执行优先级修改") }
+ name, _ := syscall.UTF16PtrFromString("SeDebugPrivilege")
+ var privileges tokenPrivileges
+ ok, _, callErr = lookupPrivilege.Call(0, uintptr(unsafe.Pointer(name)), uintptr(unsafe.Pointer(&privileges.Privileges[0].Luid)))
+ if ok == 0 { return fmt.Errorf("查询 SeDebugPrivilege 失败: %w", callErr) }
+ privileges.PrivilegeCount = 1
+ privileges.Privileges[0].Attributes = 0x00000002
+ ok, _, callErr = adjustPrivileges.Call(token, 0, uintptr(unsafe.Pointer(&privileges)), 0, 0, 0)
+ if ok == 0 { return fmt.Errorf("启用 SeDebugPrivilege 失败: %w", callErr) }
+ if errno, ok := callErr.(syscall.Errno); ok && errno == 1300 {
+  return fmt.Errorf("管理员令牌未分配 SeDebugPrivilege，无法访问目标进程")
+ }
+ return nil
+}
+
+const gameACERelativePath = `Game\AntiCheatExpert\SGuard\x64\SGuard64.exe`
+
+// resolveGameACEExecutable 从实际 RiotClientServices.exe 及其父进程路径向上查找游戏根目录。
+func resolveGameACEExecutable(riotPath, parentPath string) (string, error) {
+	seeds := []string{riotPath, parentPath}
+	for _, seed := range seeds {
+		if strings.TrimSpace(seed) == "" { continue }
+		current := filepath.Clean(seed)
+		if filepath.Ext(current) != "" { current = filepath.Dir(current) }
+		for depth := 0; depth < 8; depth++ {
+			candidate := filepath.Join(current, filepath.FromSlash(gameACERelativePath))
+			info, err := os.Stat(candidate)
+			if err == nil && info.Mode().IsRegular() { return candidate, nil }
+			parent := filepath.Dir(current)
+			if parent == current { break }
+			current = parent
+		}
+	}
+	return "", fmt.Errorf("无法从 RiotClientServices.exe 或其父进程路径定位 %s；请确认 Riot 客户端位于游戏安装目录内，且游戏盘 ACE 文件存在", gameACERelativePath)
+}
+
+// launchGameACE 启动由本次 Riot 进程路径动态解析出的游戏目录 ACE。
+func launchGameACE(executable string) error {
+	info, err := os.Stat(executable)
+	if err != nil { return fmt.Errorf("目标文件不可访问: %w", err) }
+	if !info.Mode().IsRegular() { return fmt.Errorf("目标路径不是普通文件") }
+	cmd := exec.Command(executable)
+	cmd.Dir = filepath.Dir(executable)
+	if err := cmd.Start(); err != nil { return fmt.Errorf("创建 ACE 进程失败: %w", err) }
+	_ = cmd.Process.Release()
+	return nil
+}
+
+func serveHelper(conn net.Conn) error {
+	reader := bufio.NewReader(conn)
+	decoder := json.NewDecoder(reader)
+	encoder := json.NewEncoder(conn)
+	events := make(chan processwatch.Event, 2048)
+	var monitor *processwatch.Monitor
+
+	for {
+		var req request
+		if err := decoder.Decode(&req); err != nil {
+			if monitor != nil {
+				monitor.Stop()
+			}
+			return err
+		}
+		res := response{OK: true}
+		switch req.Command {
+		case "monitor_start":
+			if monitor != nil {
+				res.Error = "进程监控已经启动"
+				res.OK = false
+				break
+			}
+			// 同一 Riot 启动会话只触发一次；延迟短暂等待初始快照到齐，
+			// 避免 ACE 已经运行但其快照事件尚未到达时重复启动。
+			var aceStateMu sync.Mutex
+			activeProcesses := map[uint32]processwatch.Event{}
+			activeRiot := map[uint32]processwatch.Event{}
+			aceLaunchAttempted := false
+			sessionGeneration := uint64(0)
+			sendDiagnostic := func(detail string) {
+				event := processwatch.Event{Type: "diagnostic", ProcessName: "ACE-AutoStart", ProcessID: 1, Timestamp: time.Now().UTC().Format(time.RFC3339Nano), Detail: detail}
+				select { case events <- event: default: }
+			}
+			var startErr error
+			monitor, startErr = processwatch.Start(context.Background(), func(event processwatch.Event) {
+				shouldLaunch := false
+				var generation uint64
+				var triggerEvent processwatch.Event
+				aceStateMu.Lock()
+				switch event.Type {
+				case "start", "snapshot":
+					activeProcesses[event.ProcessID] = event
+					if strings.EqualFold(event.ProcessName, "RiotClientServices.exe") {
+						if len(activeRiot) == 0 { sessionGeneration++ }
+						activeRiot[event.ProcessID] = event
+						if !aceLaunchAttempted {
+							aceLaunchAttempted = true
+							shouldLaunch = true
+							generation = sessionGeneration
+							triggerEvent = event
+						}
+					}
+				case "stop":
+					if current, ok := activeProcesses[event.ProcessID]; ok && strings.EqualFold(current.ProcessName, event.ProcessName) {
+						delete(activeProcesses, event.ProcessID)
+					}
+					if strings.EqualFold(event.ProcessName, "RiotClientServices.exe") {
+						delete(activeRiot, event.ProcessID)
+						if len(activeRiot) == 0 {
+							aceLaunchAttempted = false
+							sessionGeneration++
+						}
+					}
+				}
+				aceStateMu.Unlock()
+				if shouldLaunch {
+					go func(expectedGeneration uint64, runtimeEvent processwatch.Event) {
+						time.Sleep(2500 * time.Millisecond)
+						aceStateMu.Lock()
+						if sessionGeneration != expectedGeneration || len(activeRiot) == 0 {
+							aceStateMu.Unlock()
+							return
+						}
+					targetPath, resolveErr := resolveGameACEExecutable(runtimeEvent.ExecutablePath, runtimeEvent.ParentExecutablePath)
+					if resolveErr != nil {
+						aceStateMu.Unlock()
+						sendDiagnostic("检测到 RiotClientServices.exe，但无法定位对应游戏目录的 ACE: " + resolveErr.Error())
+						return
+					}
+					alreadyRunning := false
+					for _, active := range activeProcesses {
+						if strings.EqualFold(active.ProcessName, "SGuard64.exe") && strings.EqualFold(filepath.Clean(active.ExecutablePath), filepath.Clean(targetPath)) {
+							alreadyRunning = true
+							break
+						}
+					}
+					aceStateMu.Unlock()
+					if alreadyRunning {
+						sendDiagnostic("检测到 RiotClientServices.exe；对应游戏目录的 ACE 已在运行，跳过重复启动: " + targetPath)
+						return
+					}
+					if err := launchGameACE(targetPath); err != nil {
+						sendDiagnostic("检测到 RiotClientServices.exe，但启动对应游戏目录 ACE 失败: " + err.Error())
+						return
+					}
+					sendDiagnostic("检测到 RiotClientServices.exe，已请求启动对应游戏目录 ACE: " + targetPath)
+	}(generation, triggerEvent)
+				}
+				select { case events <- event: default: }
+			}, func(watchErr error) {
+				event := processwatch.Event{Type: "diagnostic", ProcessName: "ACE-WMI", ProcessID: 1, Timestamp: time.Now().UTC().Format(time.RFC3339Nano), Detail: watchErr.Error()}
+				select { case events <- event: default: }
+			})
+			if startErr != nil {
+				res.OK = false
+				res.Error = startErr.Error()
+			}
+		case "monitor_poll":
+			for len(events) > 0 && len(res.Events) < 256 {
+				res.Events = append(res.Events, <-events)
+			}
+		case "monitor_stop":
+			if monitor != nil {
+				monitor.Stop()
+				monitor = nil
+			}
+		case "priority_read":
+			if req.PID == 0 {
+				res.OK = false
+				res.Error = "进程 PID 无效"
+				break
+			}
+			state, readErr := perfmeasure.ReadPriority(req.PID)
+			if readErr != nil {
+				res.OK = false
+				res.Error = readErr.Error()
+			} else {
+				res.Priority = &state
+			}
+		case "priority_set":
+			if err := enableDebugPrivilege(); err != nil {
+				res.OK = false
+				res.Error = err.Error()
+				break
+			}
+			if req.PID == 0 || req.CreationTime == 0 {
+				res.OK = false
+				res.Error = "进程身份参数无效"
+				break
+			}
+			if req.PriorityClass != perfmeasure.PriorityIdle && req.PriorityClass != perfmeasure.PriorityBelowNormal && req.PriorityClass != perfmeasure.PriorityNormal && req.PriorityClass != perfmeasure.PriorityAboveNormal {
+				res.OK = false
+				res.Error = "管理员辅助进程拒绝不受支持的优先级等级"
+				break
+			}
+			state, readErr := perfmeasure.ReadPriority(req.PID)
+			if readErr != nil {
+				res.OK = false
+				res.Error = readErr.Error()
+				break
+			}
+			if state.CreationTime100ns != req.CreationTime || !strings.EqualFold(filepath.Base(state.ExecutablePath), "SGuard64.exe") {
+				res.OK = false
+				res.Error = "目标进程身份或映像名称不匹配，拒绝修改优先级"
+				break
+			}
+			if err := perfmeasure.SetPriorityClass(req.PID, req.CreationTime, req.PriorityClass); err != nil {
+				res.OK = false
+				res.Error = err.Error()
+			}
+		case "shutdown":
+			if monitor != nil {
+				monitor.Stop()
+			}
+			_ = encoder.Encode(res)
+			return nil
+		default:
+			res.OK = false
+			res.Error = "不支持的管理员操作"
+		}
+		if err := encoder.Encode(res); err != nil {
+			if monitor != nil {
+				monitor.Stop()
+			}
+			return err
+		}
+	}
+}
+
+func ensureHelper() (*connection, error) {
+	shared.mu.Lock()
+	defer shared.mu.Unlock()
+	if shared.c != nil {
+		return shared.c, nil
+	}
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		return nil, fmt.Errorf("创建本地管理员通信端点失败: %w", err)
+	}
+	defer listener.Close()
+	if tcp, ok := listener.(*net.TCPListener); ok {
+		_ = tcp.SetDeadline(time.Now().Add(5 * time.Minute))
+	}
+	random := make([]byte, 32)
+	if _, err := rand.Read(random); err != nil {
+		return nil, fmt.Errorf("生成管理员通信令牌失败: %w", err)
+	}
+	token := hex.EncodeToString(random)
+	executable, err := os.Executable()
+	if err != nil {
+		return nil, fmt.Errorf("获取程序路径失败: %w", err)
+	}
+	verb, _ := syscall.UTF16PtrFromString("runas")
+	file, err := syscall.UTF16PtrFromString(executable)
+	if err != nil {
+		return nil, err
+	}
+	params, err := syscall.UTF16PtrFromString(fmt.Sprintf("%s --ace-helper-address=%s --ace-helper-token=%s", helperArgument, listener.Addr().String(), token))
+	if err != nil {
+		return nil, err
+	}
+	directory, _ := os.Getwd()
+	dirPtr, _ := syscall.UTF16PtrFromString(directory)
+	info := shellExecuteInfo{
+		cbSize: uint32(unsafe.Sizeof(shellExecuteInfo{})),
+		fMask:  0x00000040,
+		lpVerb: verb, lpFile: file, lpParameters: params, lpDirectory: dirPtr,
+		nShow: 0,
+	}
+	ok, _, callErr := procShellExecuteExW.Call(uintptr(unsafe.Pointer(&info)))
+	if ok == 0 {
+		if errno, isErrno := callErr.(syscall.Errno); isErrno && errno != 0 {
+			if errno == 1223 {
+				return nil, fmt.Errorf("用户取消了管理员授权")
+			}
+			return nil, fmt.Errorf("请求管理员授权失败: %w", errno)
+		}
+		return nil, fmt.Errorf("请求管理员授权失败")
+	}
+	if info.hProcess != 0 {
+		defer procCloseHandle.Call(info.hProcess)
+	}
+	raw, err := listener.Accept()
+	if err != nil {
+		return nil, fmt.Errorf("等待管理员辅助进程连接失败: %w", err)
+	}
+	reader := bufio.NewReader(raw)
+	_ = raw.SetReadDeadline(time.Now().Add(5 * time.Second))
+	received, err := reader.ReadString('\n')
+	if err != nil || strings.TrimSpace(received) != token {
+		_ = raw.Close()
+		return nil, fmt.Errorf("管理员辅助进程身份验证失败")
+	}
+	_ = raw.SetReadDeadline(time.Time{})
+	c := &connection{conn: raw, enc: json.NewEncoder(raw), dec: json.NewDecoder(reader)}
+	shared.c = c
+	return c, nil
+}
+
+func invoke(req request) (response, error) {
+	c, err := ensureHelper()
+	if err != nil {
+		return response{}, err
+	}
+	res, err := c.call(req)
+	if err == nil {
+		return res, nil
+	}
+	shared.mu.Lock()
+	if shared.c == c {
+		shared.c = nil
+		_ = c.conn.Close()
+	}
+	shared.mu.Unlock()
+	// Helper 意外退出时，在用户下一次实际请求管理员功能时重新请求 UAC。
+	c, retryErr := ensureHelper()
+	if retryErr != nil {
+		return response{}, fmt.Errorf("管理员辅助进程连接中断，重新授权失败: %w", retryErr)
+	}
+	return c.call(req)
+}
+
+func (c *connection) call(req request) (response, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	_ = c.conn.SetDeadline(time.Now().Add(15 * time.Second))
+	defer c.conn.SetDeadline(time.Time{})
+	if err := c.enc.Encode(req); err != nil {
+		return response{}, err
+	}
+	var res response
+	if err := c.dec.Decode(&res); err != nil {
+		return response{}, err
+	}
+	return res, nil
+}
+
+// StartProcessMonitor 通过同一个管理员辅助进程启动 WMI 监听，并轮询转发事件。
+func StartProcessMonitor(ctx context.Context, onEvent func(processwatch.Event), onError func(error)) (func(), error) {
+	res, err := invoke(request{Command: "monitor_start"})
+	if err != nil {
+		return nil, fmt.Errorf("启动管理员 WMI 监听失败: %w", err)
+	}
+	if !res.OK {
+		return nil, fmt.Errorf("启动管理员 WMI 监听失败: %s", res.Error)
+	}
+	pollCtx, cancelPoll := context.WithCancel(ctx)
+	done := make(chan struct{})
+	stopOnce := sync.Once{}
+	go func() {
+		defer close(done)
+		ticker := time.NewTicker(250 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-pollCtx.Done():
+				return
+			case <-ticker.C:
+				res, err := pollHelper()
+				if err != nil {
+					if onError != nil && pollCtx.Err() == nil {
+						onError(fmt.Errorf("读取管理员 WMI 事件失败: %w", err))
+					}
+					return
+				}
+				for _, event := range res.Events {
+					if onEvent != nil {
+						onEvent(event)
+					}
+				}
+			}
+		}
+	}()
+	return func() {
+		stopOnce.Do(func() {
+			// Stop the polling goroutine first. Otherwise it can keep waiting for
+			// another IPC response while the helper is processing monitor_stop,
+			// and this closure waits forever because the parent context may be Background.
+			cancelPoll()
+			<-done
+			_ = invokeWithoutRetry(request{Command: "monitor_stop"})
+		})
+	}, nil
+}
+
+func pollHelper() (response, error) {
+	shared.mu.Lock()
+	c := shared.c
+	shared.mu.Unlock()
+	if c == nil {
+		return response{}, fmt.Errorf("管理员辅助进程未连接")
+	}
+	res, err := c.call(request{Command: "monitor_poll"})
+	if err == nil && !res.OK {
+		err = errors.New(res.Error)
+	}
+	return res, err
+}
+
+func invokeWithoutRetry(req request) error {
+	shared.mu.Lock()
+	c := shared.c
+	shared.mu.Unlock()
+	if c == nil {
+		return nil
+	}
+	_, err := c.call(req)
+	return err
+}
+
+// ReadPriority 通过管理员辅助进程读取目标进程身份和优先级。
+func ReadPriority(pid uint32) (perfmeasure.PriorityState, error) {
+	res, err := invoke(request{Command: "priority_read", PID: pid})
+	if err != nil {
+		return perfmeasure.PriorityState{}, err
+	}
+	if !res.OK {
+		return perfmeasure.PriorityState{}, errors.New(res.Error)
+	}
+	if res.Priority == nil {
+		return perfmeasure.PriorityState{}, fmt.Errorf("管理员辅助进程未返回优先级状态")
+	}
+	return *res.Priority, nil
+}
+
+// RestorePriorityClass 仅复用当前已连接的 Helper，不在应用关闭或恢复路径额外弹出 UAC。
+func RestorePriorityClass(pid uint32, creationTime100ns uint64, priorityClass uint32) error {
+	shared.mu.Lock()
+	c := shared.c
+	shared.mu.Unlock()
+	if c == nil {
+		return fmt.Errorf("管理员辅助进程未连接；请先启动进程监控以建立授权会话")
+	}
+	res, err := c.call(request{Command: "priority_set", PID: pid, CreationTime: creationTime100ns, PriorityClass: priorityClass})
+	if err != nil {
+		return err
+	}
+	if !res.OK {
+		return errors.New(res.Error)
+	}
+	return nil
+}
+
+// ReadPriorityIfConnected 只读取当前 Helper，不触发新的 UAC 授权，供应用退出清理使用。
+func ReadPriorityIfConnected(pid uint32) (perfmeasure.PriorityState, error) {
+	shared.mu.Lock()
+	conn := shared.c
+	shared.mu.Unlock()
+	if conn == nil {
+		return perfmeasure.PriorityState{}, fmt.Errorf("管理员辅助进程未连接")
+	}
+	res, err := conn.call(request{Command: "priority_read", PID: pid})
+	if err != nil {
+		return perfmeasure.PriorityState{}, err
+	}
+	if !res.OK {
+		return perfmeasure.PriorityState{}, errors.New(res.Error)
+	}
+	if res.Priority == nil {
+		return perfmeasure.PriorityState{}, fmt.Errorf("管理员辅助进程未返回优先级状态")
+	}
+	return *res.Priority, nil
+}
+
+// SetPriorityClass 将优先级修改请求发送给当前会话复用的管理员辅助进程。
+func SetPriorityClass(pid uint32, creationTime100ns uint64, priorityClass uint32) error {
+	res, err := invoke(request{Command: "priority_set", PID: pid, CreationTime: creationTime100ns, PriorityClass: priorityClass})
+	if err != nil {
+		return err
+	}
+	if !res.OK {
+		return errors.New(res.Error)
+	}
+	return nil
+}
+
+func IsConnected() bool {
+	shared.mu.Lock()
+	defer shared.mu.Unlock()
+	return shared.c != nil
+}
+
+// Close 在主程序退出时关闭管理员辅助进程。
+func Close() {
+	_ = invokeWithoutRetry(request{Command: "shutdown"})
+	shared.mu.Lock()
+	if shared.c != nil {
+		_ = shared.c.conn.Close()
+		shared.c = nil
+	}
+	shared.mu.Unlock()
+}
+

@@ -1,0 +1,79 @@
+name: CI
+
+concurrency:
+  group: ace-manager-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate PowerShell setup script syntax (Windows PowerShell 5.1)
+        shell: powershell
+        run: |
+          $tokens = $null
+          $parseErrors = $null
+          $scripts = @("scripts/setup.ps1", "scripts/generate-windows-resources.ps1")
+          foreach ($script in $scripts) {
+            $tokens = $null
+            $parseErrors = $null
+            [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD $script), [ref]$tokens, [ref]$parseErrors) | Out-Null
+            if ($parseErrors.Count -gt 0) {
+              Write-Error "PowerShell syntax validation failed: $script"
+              $parseErrors | Format-List *
+              exit 1
+            }
+          }
+      - name: Validate Windows elevation manifest
+        shell: powershell
+        run: |
+          [xml]$manifest = Get-Content -Raw (Join-Path $PWD "build/windows/wails.exe.manifest")
+          $level = $manifest.SelectSingleNode("//*[local-name()='requestedExecutionLevel']").GetAttribute("level")
+          if ($level -ne "asInvoker") {
+            throw "Expected asInvoker in Windows application manifest; got '$level'"
+          }
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.27.5"
+          cache: true
+      - name: Resolve Go dependencies
+        run: go mod tidy
+      - name: Test Go packages
+        run: go test ./...
+
+  windows-desktop-build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.27.5"
+          cache: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.14.0"
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm install
+      - name: Resolve Go dependencies
+        run: go mod tidy
+      - name: Generate bindings
+        run: go run github.com/wailsapp/wails/v3/cmd/wails3@v3.2.0 generate bindings -ts
+      - name: Build frontend
+        working-directory: frontend
+        run: npm run build
+      - name: Generate Windows application resources
+        shell: powershell
+        run: ./scripts/generate-windows-resources.ps1
+      - name: Create output directory
+        run: New-Item -ItemType Directory -Force -Path bin | Out-Null
+      - name: Build Windows desktop application
+        run: go build -ldflags "-H windowsgui" -o bin/ACE-Manager.exe .
+        env:
+          CGO_ENABLED: "0"

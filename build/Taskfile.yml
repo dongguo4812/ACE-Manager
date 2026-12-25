@@ -1,0 +1,47 @@
+version: '3'
+
+tasks:
+  install:frontend:deps:
+    summary: Install frontend dependencies
+    dir: frontend
+    sources:
+      - package.json
+      - package-lock.json
+    generates:
+      - node_modules/.package-lock.json
+    cmds:
+      - npm.cmd ci
+
+  build:frontend:
+    summary: Build the frontend and generate Wails bindings
+    dir: frontend
+    deps:
+      - task: install:frontend:deps
+      - task: generate:bindings
+        vars:
+          BUILD_FLAGS:
+            ref: .BUILD_FLAGS
+    cmds:
+      - npm.cmd run {{.BUILD_COMMAND}} -q
+    vars:
+      BUILD_COMMAND: '{{if eq .PRODUCTION "true"}}build{{else}}build:dev{{end}}'
+    env:
+      PRODUCTION: '{{.PRODUCTION | default "false"}}'
+
+  generate:bindings:
+    summary: Generate TypeScript bindings from Go services
+    sources:
+      - "**/*.go"
+      - go.mod
+      - go.sum
+      - frontend/bindings/**/*
+    generates:
+      - frontend/bindings/**/*
+    cmds:
+      - powershell.exe -NoProfile -Command "if (-not (Test-Path '.tools/bin/wails3.exe')) { Write-Error '未找到 Wails CLI。请先运行 task setup。'; exit 1 }; & '.tools/bin/wails3.exe' generate bindings -ts; exit $LASTEXITCODE"
+
+  dev:frontend:
+    summary: Run the Vite development server using existing Wails bindings
+    dir: frontend
+    cmds:
+      - npm.cmd run dev

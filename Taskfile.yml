@@ -1,0 +1,67 @@
+version: '3'
+
+includes:
+  common: ./build/Taskfile.yml
+  windows: ./build/windows/Taskfile.yml
+
+vars:
+  APP_NAME: "ACE-Manager"
+  BIN_DIR: "bin"
+
+tasks:
+  setup:
+    summary: 检查并复用系统运行环境，安装项目依赖
+    cmds:
+      - powershell.exe -NoProfile -ExecutionPolicy Bypass -File ./scripts/setup.ps1 -Mode Setup
+
+  generate:bindings:
+    summary: 使用项目已安装的 Wails CLI 生成 TypeScript 绑定
+    cmds:
+      - task: common:generate:bindings
+
+  dev:
+    summary: 使用已安装的 Wails CLI 以当前用户权限启动桌面开发环境
+    cmds:
+      - powershell.exe -NoProfile -Command "if (-not (Test-Path '.tools/bin/wails3.exe')) { Write-Error '未找到 Wails CLI。请先运行 task setup。'; exit 1 }; & '.tools/bin/wails3.exe' dev -config ./build/config.yml -port 8770; exit $LASTEXITCODE"
+
+  build:
+    summary: 初始化环境并构建 Windows 桌面应用
+    cmds:
+      - powershell.exe -NoProfile -ExecutionPolicy Bypass -File ./scripts/setup.ps1 -Mode Build
+
+  dev:build:
+    summary: 先生成最新 Wails TypeScript 服务绑定，再生成 Windows 管理员权限资源并编译开发模式 Go 桌面宿主
+    deps:
+      - task: common:generate:bindings
+    cmds:
+      - task: windows:generate:syso
+      - powershell.exe -NoProfile -Command "New-Item -ItemType Directory -Force -Path '{{.BIN_DIR}}' | Out-Null"
+      - go build -buildvcs=false -ldflags="-H windowsgui" -o {{.BIN_DIR}}/{{.APP_NAME}}.exe .
+    env:
+      CGO_ENABLED: "0"
+
+  run:
+    summary: Run the Windows desktop application
+    cmds:
+      - task: windows:run
+
+  test:
+    summary: 检查系统工具链并运行 Go 自动化测试
+    cmds:
+      - powershell.exe -NoProfile -ExecutionPolicy Bypass -File ./scripts/setup.ps1 -Mode Test
+
+  scan:
+    summary: Scan common directories for ACE candidates
+    cmds:
+      - go run ./cmd/ace-manager --scan
+
+  watch:
+    summary: Run the existing CLI process observer
+    cmds:
+      - go run ./cmd/ace-manager --watch
+
+  cli:build:
+    summary: Build the standalone CLI prototype
+    cmds:
+      - powershell.exe -NoProfile -Command "New-Item -ItemType Directory -Force -Path '{{.BIN_DIR}}' | Out-Null"
+      - go build -o {{.BIN_DIR}}/ace-manager-cli.exe ./cmd/ace-manager
