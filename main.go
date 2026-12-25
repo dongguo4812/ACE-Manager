@@ -70,6 +70,7 @@ func main() {
 	})
 
 	var tray *application.SystemTray
+	quitting := false
 	setTrayEnabled := func(enabled bool) {
 		if enabled {
 			if tray != nil {
@@ -83,6 +84,7 @@ func main() {
 			})
 			menu.AddSeparator()
 			menu.Add("退出 ACE Manager").OnClick(func(_ *application.Context) {
+				quitting = true
 				app.Quit()
 			})
 			tray.SetMenu(menu)
@@ -105,6 +107,13 @@ func main() {
 		if service.GetLogSettings().MinimizeToTray {
 			event.Cancel()
 			window.Hide()
+		}
+	})
+	// 开启托盘模式时，点击窗口关闭按钮只隐藏窗口；从托盘菜单明确退出才结束进程。
+	window.RegisterHook(events.Common.WindowClosing, func(event *application.WindowEvent) {
+		if !quitting && service.GetLogSettings().MinimizeToTray {
+			window.Hide()
+			event.Cancel()
 		}
 	})
 	if service.GetLogSettings().MinimizeToTray {
