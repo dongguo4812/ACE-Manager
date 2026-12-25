@@ -232,6 +232,11 @@ func consumeProcessEvent(source *ole.IDispatch, kind string, cache map[uint32]Ev
 		parentPath := processImagePath(parentPID)
 		parentName := filepath.Base(parentPath)
 		if parentName == "." { parentName = "" }
+		if parentName == "" {
+			if processes, snapshotErr := snapshotProcesses(); snapshotErr == nil {
+				parentName = processes[parentPID].Name
+			}
+		}
 		record := Event{Type: "start", ProcessName: name, ProcessID: pid, ParentProcessID: parentPID, ParentProcessName: parentName, ParentExecutablePath: parentPath, ExecutablePath: path, Timestamp: time.Now().UTC().Format(time.RFC3339Nano)}
 		cache[pid] = record
 		emit(record)
