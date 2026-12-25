@@ -7,8 +7,13 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "要构建并发布的版本 Tag（例如 v0.1.0）"
+        description: "要发布的版本 Tag（例如 v0.1.0）"
         required: true
+        type: string
+      source_ref:
+        description: "构建源码分支或提交；默认使用最新 master"
+        required: false
+        default: "master"
         type: string
 
 permissions:
@@ -28,7 +33,7 @@ jobs:
       - name: Check out release source
         uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.tag || github.ref }}
+          ref: ${{ inputs.source_ref || inputs.tag || github.ref }}
 
       - name: Set up Go
         uses: actions/setup-go@v5
