@@ -1,9 +1,9 @@
 //go:build !windows
 
-package main
+package autostart
 
 import "fmt"
 
-func setLaunchAtLogin(bool) error {
+func SetLaunchAtLogin(bool) error {
 	return fmt.Errorf("开机自启动目前仅支持 Windows")
 }

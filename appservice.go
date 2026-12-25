@@ -1,5 +1,5 @@
 package main
-import("context";"crypto/rand";"crypto/sha256";"encoding/hex";"encoding/json";"errors";"fmt";"io";"net/http";"os";"path/filepath";"strconv";"strings";"sync";"time";"github.com/dongguo4812/ACE-Manager/internal/ace";"github.com/dongguo4812/ACE-Manager/internal/elevation";"github.com/dongguo4812/ACE-Manager/internal/logging";"github.com/dongguo4812/ACE-Manager/internal/processwatch";"github.com/dongguo4812/ACE-Manager/internal/priority")
+import("context";"crypto/rand";"crypto/sha256";"encoding/hex";"encoding/json";"errors";"fmt";"io";"net/http";"os";"path/filepath";"strconv";"strings";"sync";"time";"github.com/dongguo4812/ACE-Manager/internal/ace";"github.com/dongguo4812/ACE-Manager/internal/autostart";"github.com/dongguo4812/ACE-Manager/internal/elevation";"github.com/dongguo4812/ACE-Manager/internal/logging";"github.com/dongguo4812/ACE-Manager/internal/processwatch";"github.com/dongguo4812/ACE-Manager/internal/priority")
 type UpdateInfo struct{CurrentVersion string `json:"currentVersion"`;HasRelease bool `json:"hasRelease"`;LatestVersion string `json:"latestVersion"`;ReleaseName string `json:"releaseName"`;ReleaseNotes string `json:"releaseNotes"`;ReleaseURL string `json:"releaseUrl"`;PublishedAt string `json:"publishedAt"`;UpdateAvailable bool `json:"updateAvailable"`;CurrentNewer bool `json:"currentNewer"`}
 type LogSettings struct{RetentionDays int `json:"retentionDays"`;LogDirectory string `json:"logDirectory"`;AutoStartMonitor bool `json:"autoStartMonitor"`;LaunchAtLogin bool `json:"launchAtLogin"`;MinimizeToTray bool `json:"minimizeToTray"`}
 type appSettings struct{LogRetentionDays int `json:"logRetentionDays"`;AutoStartMonitor bool `json:"autoStartMonitor"`;LaunchAtLogin bool `json:"launchAtLogin"`;MinimizeToTray bool `json:"minimizeToTray"`}
@@ -87,14 +87,14 @@ func(s *AppService)SetMonitorAutoStart(enabled bool)error{
 func(s *AppService)SetLaunchAtLogin(enabled bool)error{
  s.mu.Lock()
  defer s.mu.Unlock()
- if err:=setLaunchAtLogin(enabled);err!=nil{return err}
+ if err:=autostart.SetLaunchAtLogin(enabled);err!=nil{return err}
  next:=s.settings
  next.LaunchAtLogin=enabled
  data,err:=json.MarshalIndent(next,"","  ")
- if err!=nil{_ = setLaunchAtLogin(s.settings.LaunchAtLogin);return fmt.Errorf("encode application settings: %w",err)}
+ if err!=nil{_ = autostart.SetLaunchAtLogin(s.settings.LaunchAtLogin);return fmt.Errorf("encode application settings: %w",err)}
  tmp:=s.settingsPath+".tmp"
- if err=os.WriteFile(tmp,data,0600);err!=nil{_ = setLaunchAtLogin(s.settings.LaunchAtLogin);return fmt.Errorf("write temporary settings file: %w",err)}
- if err=os.Rename(tmp,s.settingsPath);err!=nil{_ = os.Remove(tmp);_ = setLaunchAtLogin(s.settings.LaunchAtLogin);return fmt.Errorf("replace application settings: %w",err)}
+ if err=os.WriteFile(tmp,data,0600);err!=nil{_ = autostart.SetLaunchAtLogin(s.settings.LaunchAtLogin);return fmt.Errorf("write temporary settings file: %w",err)}
+ if err=os.Rename(tmp,s.settingsPath);err!=nil{_ = os.Remove(tmp);_ = autostart.SetLaunchAtLogin(s.settings.LaunchAtLogin);return fmt.Errorf("replace application settings: %w",err)}
  s.settings=next
  s.logger.Info("开机自启动设置已更新","enabled",enabled)
  return nil

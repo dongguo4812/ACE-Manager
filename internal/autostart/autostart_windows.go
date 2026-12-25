@@ -1,6 +1,6 @@
 //go:build windows
 
-package main
+package autostart
 
 import (
 	"errors"
@@ -14,7 +14,7 @@ import (
 const autoStartRegistryPath = `Software\Microsoft\Windows\CurrentVersion\Run`
 const autoStartRegistryValue = "ACE Manager"
 
-func setLaunchAtLogin(enabled bool) error {
+func SetLaunchAtLogin(enabled bool) error {
 	key, err := registry.OpenKey(registry.CURRENT_USER, autoStartRegistryPath, registry.SET_VALUE)
 	if err != nil {
 		if !enabled && errors.Is(err, registry.ErrNotExist) {
