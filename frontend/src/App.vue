@@ -7,16 +7,17 @@ type ScanStatus={id:string;state:string;currentPath:string;scannedDirectories:nu
 type ProcessEvent={type:string;processName:string;processId:number;parentProcessId:number;parentProcessName:string;parentExecutablePath:string;executablePath:string;timestamp:string};
 type MonitorStatus={state:string;startedAt:string;events:ProcessEvent[];activeProcesses:ProcessEvent[];error:string};
 type ACEProcessPriority={processName:string;processId:number;priorityClass:number;priorityManaged:boolean;error:string};
-type UpdateInfo={currentVersion:string;hasRelease:boolean;latestVersion:string;releaseName:string;releaseNotes:string;releaseUrl:string;publishedAt:string;updateAvailable:boolean;currentNewer:boolean};
+type UpdateInfo={currentVersion:string;hasRelease:boolean;latestVersion:string;releaseName:string;releaseNotes:string;releaseUrl:string;publishedAt:string;updateAvailable:boolean;currentNewer:boolean;packageType:string;assetName:string;assetSize:number};
+type UpdateProgress={stage:string;percentage:number;downloaded:number;total:number};
 const activePage=ref<PageKey>("overview"),retentionDays=ref(30),logDirectory=ref(""),autoStartMonitor=ref(false),launchAtLogin=ref(false),minimizeToTray=ref(false),generalSettingsLoaded=ref(false),saving=ref(false),settingsMessage=ref(""),settingsError=ref(false),customRoot=ref(""),scanRoots=ref<string[]>([]),scanStatus=ref<ScanStatus|null>(null),scanError=ref("");
 const priorityMeasurements=ref<ACEProcessPriority[]>([]),priorityError=ref(""),priorityLoading=ref(false),priorityBusyPid=ref(0),priorityMessage=ref("");
-const currentAppVersion=ref(""),updateInfo=ref<UpdateInfo|null>(null),updateChecking=ref(false),updateError=ref(""),updateCheckedAt=ref("");const scanning=computed(()=>scanStatus.value?.state==="running");const monitorStatus=ref<MonitorStatus>({state:"stopped",startedAt:"",events:[],activeProcesses:[],error:""});let pollHandle:ReturnType<typeof setInterval>|undefined;let monitorPollHandle:ReturnType<typeof setInterval>|undefined;
+const currentAppVersion=ref(""),updateInfo=ref<UpdateInfo|null>(null),updateChecking=ref(false),updateInstalling=ref(false),updateError=ref(""),updateCheckedAt=ref(""),updateProgress=ref<UpdateProgress>({stage:"idle",percentage:0,downloaded:0,total:0});let updatePollHandle:ReturnType<typeof setInterval>|undefined;const scanning=computed(()=>scanStatus.value?.state==="running");const monitorStatus=ref<MonitorStatus>({state:"stopped",startedAt:"",events:[],activeProcesses:[],error:""});let pollHandle:ReturnType<typeof setInterval>|undefined;let monitorPollHandle:ReturnType<typeof setInterval>|undefined;
 const pageTitle=computed(()=>({overview:"运行概览",instances:"ACE 实例",monitor:"进程监控",optimizer:"进程优化",settings:"设置"}[activePage.value]));
 const monitorButtonLabel=computed(()=>monitorStatus.value.state==="running"?"停止监控":"启动监控");
 const monitorButtonDisabled=computed(()=>monitorStatus.value.state==="starting"||monitorStatus.value.state==="stopping");
 const navItems:{key:PageKey;label:string;icon:string;hint?:string}[]=[{key:"overview",label:"概览",icon:"◫"},{key:"instances",label:"ACE 实例",icon:"▣"},{key:"monitor",label:"进程监控",icon:"⌁"},{key:"optimizer",label:"进程优化",icon:"◈"},{key:"settings",label:"设置",icon:"⚙"}];
 onMounted(async()=>{try{currentAppVersion.value=await Service.GetAppVersion();const s=await Service.GetLogSettings();retentionDays.value=s.retentionDays;logDirectory.value=s.logDirectory;autoStartMonitor.value=s.autoStartMonitor;launchAtLogin.value=s.launchAtLogin;minimizeToTray.value=s.minimizeToTray;generalSettingsLoaded.value=true;if(autoStartMonitor.value)await startMonitor()}catch(e){generalSettingsLoaded.value=true;console.error("加载应用设置失败",e)}});
-onUnmounted(()=>{if(pollHandle)clearInterval(pollHandle);if(monitorPollHandle)clearInterval(monitorPollHandle)});
+onUnmounted(()=>{if(pollHandle)clearInterval(pollHandle);if(monitorPollHandle)clearInterval(monitorPollHandle);if(updatePollHandle)clearInterval(updatePollHandle)});
 watch(activePage,page=>{if(page==="optimizer"&&monitorStatus.value.state==="running")void refreshPriorities()});
 function addScanRoot(){const v=customRoot.value.trim();if(v&&!scanRoots.value.some(x=>x.toLowerCase()===v.toLowerCase()))scanRoots.value.push(v);customRoot.value=""}
 function removeScanRoot(v:string){scanRoots.value=scanRoots.value.filter(x=>x!==v)}
@@ -83,6 +84,26 @@ async function checkForUpdates(){
  catch(e){updateError.value=String(e)}
  finally{updateChecking.value=false}
 }
+function updateStageLabel(stage:string){
+ return ({preparing:"准备更新",downloading:"正在下载",verifying:"正在校验文件",ready:"校验完成",launching:"正在启动更新程序",idle:"等待更新"} as Record<string,string>)[stage]||stage;
+}
+function formatBytes(value:number){
+ if(value<1024)return value+" B";
+ if(value<1024*1024)return (value/1024).toFixed(1)+" KB";
+ return (value/1024/1024).toFixed(1)+" MB";
+}
+async function refreshUpdateProgress(){
+ try{updateProgress.value=await Service.GetUpdateProgress()}catch(e){console.error("读取更新进度失败",e)}
+}
+async function installUpdate(){
+ if(updateInstalling.value||!updateInfo.value?.updateAvailable)return;
+ updateInstalling.value=true;updateError.value="";updateProgress.value={stage:"preparing",percentage:0,downloaded:0,total:updateInfo.value.assetSize||0};
+ await refreshUpdateProgress();
+ if(updatePollHandle)clearInterval(updatePollHandle);
+ updatePollHandle=setInterval(()=>void refreshUpdateProgress(),300);
+ try{await Service.InstallUpdate()}
+ catch(e){updateError.value=String(e);updateInstalling.value=false;if(updatePollHandle){clearInterval(updatePollHandle);updatePollHandle=undefined}}
+}
 async function saveGeneralSettings(){saving.value=true;settingsMessage.value="";try{await Service.SetMonitorAutoStart(autoStartMonitor.value);await Service.SetLaunchAtLogin(launchAtLogin.value);await Service.SetMinimizeToTray(minimizeToTray.value);settingsMessage.value="常规设置已保存";settingsError.value=false}catch(e){settingsMessage.value="保存失败："+String(e);settingsError.value=true}finally{saving.value=false}}
 watch([autoStartMonitor,launchAtLogin,minimizeToTray],()=>{if(generalSettingsLoaded.value)void saveGeneralSettings()});
 async function saveLogSettings(){saving.value=true;settingsMessage.value="";try{await Service.SetLogRetentionDays(retentionDays.value);settingsMessage.value="日志设置已保存";settingsError.value=false}catch(e){settingsMessage.value="保存失败："+String(e);settingsError.value=true}finally{saving.value=false}}
@@ -128,18 +149,24 @@ async function copyPath(path:string){try{await navigator.clipboard.writeText(pat
 <div class="setting-row"><div class="setting-copy"><h3>最小化到系统托盘</h3><p>点击窗口最小化按钮后隐藏到系统托盘；点击托盘图标可恢复窗口。</p></div><label class="setting-toggle"><input type="checkbox" v-model="minimizeToTray"><span>{{minimizeToTray?"已开启":"已关闭"}}</span></label></div>
 <div class="settings-actions"><span class="save-message" :class="{error:settingsError}">{{settingsMessage}}</span><button class="primary-button" :disabled="saving" @click="saveGeneralSettings">{{saving?"保存中…":"保存常规设置"}}</button></div>
 </article>
-<div class="section-heading"><div><h2>版本更新</h2><p>检查 GitHub 上的最新正式版本和更新说明。</p></div></div>
+<div class="section-heading"><div><h2>版本更新</h2><p>在应用内检查、下载并安装正式版本，无需手动打开下载页面。</p></div></div>
 <article class="settings-card">
-<div class="setting-row"><div class="setting-copy"><h3>当前版本</h3><p>v{{currentAppVersion||"读取中…"}}</p></div><button class="secondary-button" :disabled="updateChecking" @click="checkForUpdates">{{updateChecking?"正在检查…":"检查更新"}}</button></div>
+<div class="setting-row"><div class="setting-copy"><h3>当前版本</h3><p>v{{currentAppVersion||"读取中…"}}</p></div><button class="secondary-button" :disabled="updateChecking||updateInstalling" @click="checkForUpdates">{{updateChecking?"正在检查…":"检查更新"}}</button></div>
 <div v-if="updateCheckedAt" class="evidence-note">上次检查：{{updateCheckedAt}}</div>
 <div v-if="updateError" class="error-panel">{{updateError}}</div>
-<div v-if="updateInfo&&!updateInfo.hasRelease" class="empty-state">GitHub 尚未发布正式版本；发布首个正式版本后即可在这里检查更新。</div>
+<div v-if="updateInfo&&!updateInfo.hasRelease" class="empty-state">GitHub 尚未发布正式版本。</div>
 <div v-else-if="updateInfo&&updateInfo.updateAvailable" class="update-result">
 <strong>发现新版本：{{updateInfo.latestVersion}}</strong>
 <p>{{updateInfo.releaseName}} · 当前版本 v{{updateInfo.currentVersion}}</p>
 <div v-if="updateInfo.publishedAt" class="evidence-note">发布时间：{{new Date(updateInfo.publishedAt).toLocaleString()}}</div>
+<div class="evidence-note">更新包：{{updateInfo.packageType==="installer"?"安装版":"便携版"}} · {{updateInfo.assetName}} · {{formatBytes(updateInfo.assetSize)}}</div>
 <div v-if="updateInfo.releaseNotes" class="update-notes">{{updateInfo.releaseNotes}}</div>
-<a v-if="updateInfo.releaseUrl" class="text-action" :href="updateInfo.releaseUrl" target="_blank" rel="noopener noreferrer">打开下载页面</a>
+<button class="primary-button" :disabled="updateInstalling" @click="installUpdate">{{updateInstalling?"正在更新…":"立即更新"}}</button>
+<div v-if="updateInstalling" class="update-progress">
+<div class="progress-top"><strong>{{updateStageLabel(updateProgress.stage)}}</strong><span>{{updateProgress.total?formatBytes(updateProgress.downloaded)+" / "+formatBytes(updateProgress.total):"请稍候…"}}</span></div>
+<div class="progress-track"><div class="progress-complete" :style="{width:Math.min(100,Math.max(0,updateProgress.percentage))+'%'}"></div></div>
+<div class="evidence-note">{{Math.round(updateProgress.percentage)}}% · 下载完成后会自动校验、替换程序并重新启动。</div>
+</div>
 </div>
 <div v-else-if="updateInfo&&updateInfo.hasRelease" class="save-message">{{updateInfo.currentNewer?"当前版本高于 GitHub 最新正式版本":"当前已是最新正式版本"}}（{{updateInfo.latestVersion}}）。</div>
 </article>
