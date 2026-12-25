@@ -150,3 +150,32 @@ func TestPriorityAdjustmentRequiresCurrentManuallyVerifiedInstance(t *testing.T)
  if err:=os.WriteFile(path,[]byte("changed ACE fixture"),0600);err!=nil{t.Fatalf("change fixture: %v",err)}
  if err:=service.requireManuallyVerifiedACEInstance(path);err==nil{t.Fatal("changed file must not be eligible for priority changes")}
 }
+
+func TestGetACEScanStatusReturnsIndependentSlices(t *testing.T) {
+	service := &Service{
+		scans: map[string]*scanTask{
+			"scan-1": {
+				status: ACEScanStatus{
+					ID: "scan-1",
+					Instances: []ace.Instance{{Path: "original-path"}},
+					Issues: []ace.ScanIssue{{Path: "original-issue", Error: "original-error"}},
+				},
+			},
+		},
+	}
+
+	status, err := service.GetACEScanStatus("scan-1")
+	if err != nil {
+		t.Fatalf("get scan status: %v", err)
+	}
+	status.Instances[0].Path = "mutated-path"
+	status.Issues[0].Error = "mutated-error"
+
+	stored := service.scans["scan-1"].status
+	if stored.Instances[0].Path != "original-path" {
+		t.Fatalf("returned status shares instance storage: %+v", stored.Instances)
+	}
+	if stored.Issues[0].Error != "original-error" {
+		t.Fatalf("returned status shares issue storage: %+v", stored.Issues)
+	}
+}
