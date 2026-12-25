@@ -189,9 +189,10 @@ func (s *UpdateService) CheckForUpdates() (info UpdateInfo, resultErr error) {
 	}
 	versionTag := strings.TrimSpace(release.TagName)
 	if versionTag == "" || release.Draft || release.Prerelease { return UpdateInfo{CurrentVersion:s.currentVersion}, nil }
-	version := strings.TrimPrefix(versionTag, "v")
-	assetName := fmt.Sprintf("ACE-Manager-v%s-windows-x64.zip", version)
-	if s.packageType == "installer" { assetName = fmt.Sprintf("ACE-Manager-v%s-windows-x64-Setup.exe", version) }
+	assetName := "ACE-Manager-windows-x64.zip"
+	if s.packageType == "installer" {
+		assetName = "ACE-Manager-windows-x64-Setup.exe"
+	}
 	var selected *struct {
 		Name               string `json:"name"`
 		Size               int64  `json:"size"`
