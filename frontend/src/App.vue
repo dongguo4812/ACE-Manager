@@ -14,7 +14,7 @@ const currentAppVersion=ref(""),updateInfo=ref<UpdateInfo|null>(null),updateChec
 const pageTitle=computed(()=>({overview:"运行概览",instances:"ACE 实例",monitor:"进程监控",optimizer:"进程优化",settings:"设置"}[activePage.value]));
 const monitorButtonLabel=computed(()=>monitorStatus.value.state==="running"?"停止监控":"启动监控");
 const monitorButtonDisabled=computed(()=>monitorStatus.value.state==="starting"||monitorStatus.value.state==="stopping");
-const navItems:{key:PageKey;label:string;icon:string;hint?:string}[]=[{key:"overview",label:"概览",icon:"◫"},{key:"instances",label:"ACE 实例",icon:"▣"},{key:"monitor",label:"进程监控",icon:"⌁",hint:"开发中"},{key:"optimizer",label:"进程优化",icon:"◈"},{key:"settings",label:"设置",icon:"⚙"}];
+const navItems:{key:PageKey;label:string;icon:string;hint?:string}[]=[{key:"overview",label:"概览",icon:"◫"},{key:"instances",label:"ACE 实例",icon:"▣"},{key:"monitor",label:"进程监控",icon:"⌁"},{key:"optimizer",label:"进程优化",icon:"◈"},{key:"settings",label:"设置",icon:"⚙"}];
 onMounted(async()=>{try{currentAppVersion.value=await AppService.GetAppVersion();const s=await AppService.GetLogSettings();retentionDays.value=s.retentionDays;logDirectory.value=s.logDirectory;autoStartMonitor.value=s.autoStartMonitor;launchAtLogin.value=s.launchAtLogin;minimizeToTray.value=s.minimizeToTray;generalSettingsLoaded.value=true;if(autoStartMonitor.value)await startMonitor()}catch(e){generalSettingsLoaded.value=true;console.error("加载应用设置失败",e)}});
 onUnmounted(()=>{if(pollHandle)clearInterval(pollHandle);if(monitorPollHandle)clearInterval(monitorPollHandle)});
 watch(activePage,page=>{if(page==="optimizer"&&monitorStatus.value.state==="running")void refreshPriorities()});
