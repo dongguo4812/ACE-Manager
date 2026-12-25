@@ -35,7 +35,7 @@ func(s *AppService)CheckForUpdates()(UpdateInfo,error){
  info.ReleaseName=release.Name
  if info.ReleaseName==""{info.ReleaseName=info.LatestVersion}
  info.ReleaseNotes=release.Body
- if len(info.ReleaseNotes)>12000{info.ReleaseNotes=info.ReleaseNotes[:12000]+"\n\n（更新说明过长，已截断）"}
+ notes:=[]rune(info.ReleaseNotes);if len(notes)>12000{info.ReleaseNotes=string(notes[:12000])+"\n\n（更新说明过长，已截断）"}
  info.ReleaseURL=release.HTMLURL
  info.PublishedAt=release.PublishedAt
  versionOrder:=compareAppVersions(info.LatestVersion,appVersion)
