@@ -1,7 +1,7 @@
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
 
-$BuildRoot = (Resolve-Path (Join-Path $PSScriptRoot "..\build")).Path
+$BuildRoot = (Resolve-Path (Join-Path $PSScriptRoot "..\..\build")).Path
 $ProjectRoot = Split-Path -Parent $BuildRoot
 $Ico = Join-Path $BuildRoot "windows\icon.ico"
 $Manifest = Join-Path $BuildRoot "windows\wails.exe.manifest"

@@ -12,7 +12,7 @@ tasks:
   setup:
     summary: 检查并复用系统运行环境，安装项目依赖
     cmds:
-      - powershell.exe -NoProfile -ExecutionPolicy Bypass -File ./scripts/setup.ps1 -Mode Setup
+      - powershell.exe -NoProfile -ExecutionPolicy Bypass -File ./scripts/development/setup.ps1 -Mode Setup
 
   generate:bindings:
     summary: 使用项目已安装的 Wails CLI 生成 TypeScript 绑定
@@ -27,7 +27,7 @@ tasks:
   build:
     summary: 初始化环境并构建 Windows 桌面应用
     cmds:
-      - powershell.exe -NoProfile -ExecutionPolicy Bypass -File ./scripts/setup.ps1 -Mode Build
+      - powershell.exe -NoProfile -ExecutionPolicy Bypass -File ./scripts/development/setup.ps1 -Mode Build
 
   dev:build:
     summary: 先生成最新 Wails TypeScript 服务绑定，再生成 Windows 管理员权限资源并编译开发模式 Go 桌面宿主
@@ -48,7 +48,7 @@ tasks:
   test:
     summary: 检查系统工具链并运行 Go 自动化测试
     cmds:
-      - powershell.exe -NoProfile -ExecutionPolicy Bypass -File ./scripts/setup.ps1 -Mode Test
+      - powershell.exe -NoProfile -ExecutionPolicy Bypass -File ./scripts/development/setup.ps1 -Mode Test
 
   scan:
     summary: Scan common directories for ACE candidates

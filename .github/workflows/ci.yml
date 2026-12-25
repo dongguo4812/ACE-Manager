@@ -19,7 +19,7 @@ jobs:
         run: |
           $tokens = $null
           $parseErrors = $null
-          $scripts = @("scripts/setup.ps1", "scripts/generate-windows-resources.ps1")
+          $scripts = @("scripts/development/setup.ps1", "scripts/windows/generate-windows-resources.ps1")
           foreach ($script in $scripts) {
             $tokens = $null
             $parseErrors = $null
@@ -70,7 +70,7 @@ jobs:
         run: npm run build
       - name: Generate Windows application resources
         shell: powershell
-        run: ./scripts/generate-windows-resources.ps1
+        run: ./scripts/windows/generate-windows-resources.ps1
       - name: Create output directory
         run: New-Item -ItemType Directory -Force -Path bin | Out-Null
       - name: Build Windows desktop application

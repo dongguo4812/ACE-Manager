@@ -22,7 +22,7 @@ type ProcessStart struct {
 }
 
 func Watch() error {
- cmd := exec.Command("powershell.exe", "-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "scripts/watch-process.ps1")
+ cmd := exec.Command("powershell.exe", "-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "scripts/diagnostics/watch-process.ps1")
  cmd.Stderr = os.Stderr
  stdout, err := cmd.StdoutPipe()
  if err != nil { return err }

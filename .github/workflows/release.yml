@@ -52,7 +52,7 @@ jobs:
 
       - name: Generate Windows application resources
         shell: powershell
-        run: ./scripts/generate-windows-resources.ps1
+        run: ./scripts/windows/generate-windows-resources.ps1
 
       - name: Build versioned Windows GUI executable
         shell: powershell

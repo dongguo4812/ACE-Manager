@@ -7,7 +7,7 @@ tasks:
   generate:syso:
     summary: 按需增量生成 Windows 图标和应用资源
     cmds:
-      - powershell.exe -NoProfile -ExecutionPolicy Bypass -File ./scripts/generate-windows-resources.ps1
+      - powershell.exe -NoProfile -ExecutionPolicy Bypass -File ./scripts/windows/generate-windows-resources.ps1
 
   build:
     summary: Build ACE Manager for Windows
