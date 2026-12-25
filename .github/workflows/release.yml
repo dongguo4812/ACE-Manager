@@ -65,7 +65,11 @@ jobs:
           go build -trimpath -buildvcs=false -ldflags "$ldflags" -o dist/ACE-Manager.exe .
           if ($LASTEXITCODE -ne 0) { throw "Windows release build failed: $LASTEXITCODE" }
 
-      - name: Package portable ZIP and SHA-256
+      - name: Install Inno Setup
+        shell: powershell
+        run: choco install innosetup --yes --no-progress
+
+      - name: Package portable ZIP and build installer
         shell: powershell
         run: |
           $version = $env:GITHUB_REF_NAME -replace '^v', ''
@@ -75,14 +79,20 @@ jobs:
           Copy-Item "README.md" $stage
           $zip = "dist/ACE-Manager-v$version-windows-x64.zip"
           Compress-Archive -Path (Join-Path $stage "*") -DestinationPath $zip -Force
-          $exe = "dist/ACE-Manager-v$version-windows-x64.exe"
-          Copy-Item "dist/ACE-Manager.exe" $exe
+
+          $compiler = Join-Path "${env:ProgramFiles(x86)}" "Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $compiler)) { throw "Inno Setup compiler not found: $compiler" }
+          & $compiler "/DAppVersion=$version" "installer/ACE-Manager.iss"
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup compilation failed: $LASTEXITCODE" }
+
+          $setup = "dist/ACE-Manager-v$version-windows-x64-Setup.exe"
+          if (-not (Test-Path $setup)) { throw "Installer output not found: $setup" }
 
           $zipHash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
           "$zipHash  $(Split-Path -Leaf $zip)" | Set-Content -LiteralPath "$zip.sha256" -Encoding ascii
 
-          $exeHash = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
-          "$exeHash  $(Split-Path -Leaf $exe)" | Set-Content -LiteralPath "$exe.sha256" -Encoding ascii
+          $setupHash = (Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$setupHash  $(Split-Path -Leaf $setup)" | Set-Content -LiteralPath "$setup.sha256" -Encoding ascii
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
@@ -93,5 +103,5 @@ jobs:
           files: |
             dist/ACE-Manager-v*-windows-x64.zip
             dist/ACE-Manager-v*-windows-x64.zip.sha256
-            dist/ACE-Manager-v*-windows-x64.exe
-            dist/ACE-Manager-v*-windows-x64.exe.sha256
+            dist/ACE-Manager-v*-windows-x64-Setup.exe
+            dist/ACE-Manager-v*-windows-x64-Setup.exe.sha256
