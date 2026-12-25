@@ -14,6 +14,11 @@ tasks:
     cmds:
       - powershell.exe -NoProfile -ExecutionPolicy Bypass -File ./scripts/setup.ps1 -Mode Setup
 
+  generate:bindings:
+    summary: 使用项目已安装的 Wails CLI 生成 TypeScript 绑定
+    cmds:
+      - task: common:generate:bindings
+
   dev:
     summary: 使用已安装的 Wails CLI 以当前用户权限启动桌面开发环境
     cmds:
