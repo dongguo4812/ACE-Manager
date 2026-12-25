@@ -248,30 +248,13 @@ func(s *AppService)SetACEInstanceVerification(path string,verified bool)error{
 }
 
 
-type PerformanceMeasurement struct{
+type ACEProcessPriority struct {
  ProcessName string `json:"processName"`
  ProcessID uint32 `json:"processId"`
- ProcessIdentity string `json:"processIdentity"`
- ExecutablePath string `json:"executablePath"`
- ElapsedMilliseconds int64 `json:"elapsedMilliseconds"`
- CPUPercent float64 `json:"cpuPercent"`
- ReadBytesPerSecond float64 `json:"readBytesPerSecond"`
- WriteBytesPerSecond float64 `json:"writeBytesPerSecond"`
- ReadOperationsPerSecond float64 `json:"readOperationsPerSecond"`
- WriteOperationsPerSecond float64 `json:"writeOperationsPerSecond"`
- AffinityMask uint64 `json:"affinityMask"`
- SystemAffinityMask uint64 `json:"systemAffinityMask"`
- AffinityAvailable bool `json:"affinityAvailable"`
- IOAvailable bool `json:"ioAvailable"`
- IOError string `json:"ioError"`
  PriorityClass uint32 `json:"priorityClass"`
  PriorityManaged bool `json:"priorityManaged"`
- PriorityError string `json:"priorityError"`
- MeasuredAt string `json:"measuredAt"`
  Error string `json:"error"`
 }
-
-// MeasureACEPerformance 只读采集 ACE 进程 CPU 时间与进程级 I/O 计数器，不修改进程优先级或亲和性。
 
 func(s *AppService)removeConfirmedExitedProcess(target processwatch.Event) {
  s.monitorMu.Lock()
@@ -297,78 +280,33 @@ func(s *AppService)removeConfirmedExitedProcess(target processwatch.Event) {
  if found { s.cleanupExitedPriorityRecord(processwatch.Event{Type:"stop", ProcessID:target.ProcessID, ProcessName:target.ProcessName, Timestamp:time.Now().UTC().Format(time.RFC3339Nano)}) }
 }
 
-func(s *AppService)MeasureACEPerformance()([]PerformanceMeasurement,error){
+// GetACEProcessPriorities returns only current ACE process priority states; it does not collect performance data.
+func(s *AppService)GetACEProcessPriorities()([]ACEProcessPriority,error){
  s.monitorMu.RLock()
- if s.monitorStatus.State!="running"{s.monitorMu.RUnlock();return nil,fmt.Errorf("请先启动进程监控，再采集 ACE 性能基线")}
+ if s.monitorStatus.State!="running" { s.monitorMu.RUnlock(); return nil,fmt.Errorf("请先启动进程监控") }
  active:=append([]processwatch.Event(nil),s.monitorStatus.ActiveProcesses...)
  s.monitorMu.RUnlock()
- targets:=[]processwatch.Event{}
+ results:=make([]ACEProcessPriority,0,2)
  seen:=map[uint32]bool{}
- for _,event:=range active{
+ for _,event:=range active {
   name:=strings.ToLower(event.ProcessName)
-  if (name=="sguard64.exe"||name=="sguardsvc64.exe")&&!seen[event.ProcessID]{targets=append(targets,event);seen[event.ProcessID]=true}
- }
- if len(targets)==0{return nil,fmt.Errorf("当前没有观察到 SGuard64.exe 或 SGuardSvc64.exe 进程")}
- results:=make([]PerformanceMeasurement,0,len(targets))
- before:=map[uint32]perfmeasure.Sample{}
- for _,event:=range targets{
-  result:=PerformanceMeasurement{ProcessName:event.ProcessName,ProcessID:event.ProcessID,ExecutablePath:event.ExecutablePath}
-  sample,err:=elevation.CapturePerformance(event.ProcessID)
-  if err!=nil{
-   result.Error=err.Error()
-   // 只有系统进程快照确认 PID/映像名已不存在时才清理；访问被拒绝不代表进程退出。
-   exists,checkErr:=perfmeasure.ProcessExists(event.ProcessID,event.ProcessName)
-   if checkErr==nil&&!exists{s.removeConfirmedExitedProcess(event)}
-  }else{
-   before[event.ProcessID]=sample
-   result.IOAvailable=sample.IOAvailable
-   result.IOError=sample.IOError
+  if (name!="sguard64.exe"&&name!="sguardsvc64.exe")||seen[event.ProcessID] { continue }
+  seen[event.ProcessID]=true
+  item:=ACEProcessPriority{ProcessName:event.ProcessName,ProcessID:event.ProcessID}
+  state,err:=elevation.ReadPriority(event.ProcessID)
+  if err!=nil { item.Error=err.Error() } else if event.ExecutablePath!=""&&state.ExecutablePath!=""&&!strings.EqualFold(filepath.Clean(event.ExecutablePath),filepath.Clean(state.ExecutablePath)) {
+   item.Error="进程实际映像路径与监控记录不一致，已忽略优先级状态"
+  } else {
+   item.PriorityClass=state.PriorityClass
+   s.priorityMu.Lock()
+   record,managed:=s.priorityRestore[event.ProcessID]
+   item.PriorityManaged=managed&&record.CreationTime100ns==state.CreationTime100ns&&record.AppliedPriority==state.PriorityClass
+   s.priorityMu.Unlock()
   }
-  // 优先级由管理员 Helper 独立读取；即使普通权限性能采样失败，也保留独立的优先级结果。
-  priorityState,priorityErr:=elevation.ReadPriority(event.ProcessID)
-  if priorityErr!=nil{result.PriorityError=priorityErr.Error()
-  }else if err==nil&&priorityState.CreationTime100ns!=sample.CreationTime100ns{result.PriorityError="读取优先级时进程身份发生变化，已忽略该结果"
-  }else{result.PriorityClass=priorityState.PriorityClass;s.priorityMu.Lock();record,managed:=s.priorityRestore[event.ProcessID];result.PriorityManaged=managed&&record.CreationTime100ns==priorityState.CreationTime100ns&&record.AppliedPriority==priorityState.PriorityClass;s.priorityMu.Unlock()}
-  results=append(results,result)
- }
- if len(before)==0{return results,nil}
- time.Sleep(time.Second)
- s.monitorMu.RLock()
- current:=append([]processwatch.Event(nil),s.monitorStatus.ActiveProcesses...)
- stillMonitoring:=s.monitorStatus.State=="running"
- s.monitorMu.RUnlock()
- for i:=range results{
-  first,ok:=before[results[i].ProcessID]
-  if !ok{continue}
-  stillActive:=false
-  if stillMonitoring {
-   for _,event:=range current{
-    if event.ProcessID==results[i].ProcessID&&strings.EqualFold(event.ProcessName,results[i].ProcessName){stillActive=true;break}
-   }
-  }
-  if !stillActive{results[i].Error="采样期间进程退出或已不再被监听器观察到";continue}
-  last,err:=elevation.CapturePerformance(results[i].ProcessID)
-  if err!=nil{results[i].Error=err.Error();continue}
-  delta,err:=perfmeasure.Compare(first,last)
-  if err!=nil{results[i].Error=err.Error();continue}
-  results[i].ElapsedMilliseconds=delta.Elapsed.Milliseconds()
-  results[i].CPUPercent=delta.CPUPercent
-  results[i].ReadBytesPerSecond=delta.ReadBytesPerSecond
-  results[i].WriteBytesPerSecond=delta.WriteBytesPerSecond
-  results[i].ReadOperationsPerSecond=delta.ReadOperationsPerSecond
-  results[i].WriteOperationsPerSecond=delta.WriteOperationsPerSecond
-  results[i].IOAvailable=delta.IOAvailable
-  results[i].IOError=delta.IOError
-  results[i].MeasuredAt=last.CapturedAt.UTC().Format(time.RFC3339Nano)
-  results[i].ProcessIdentity=fmt.Sprintf("%d",last.CreationTime100ns)
-  results[i].AffinityMask=last.AffinityMask
-  results[i].SystemAffinityMask=last.SystemAffinityMask
-  results[i].AffinityAvailable=last.AffinityAvailable
-  s.logger.Info("ACE 性能基线采样完成","process_name",results[i].ProcessName,"pid",results[i].ProcessID,"cpu_percent",delta.CPUPercent,"read_bytes_per_second",delta.ReadBytesPerSecond,"write_bytes_per_second",delta.WriteBytesPerSecond)
+  results=append(results,item)
  }
  return results,nil
 }
-
 
 func(s *AppService)persistPriorityRecordsLocked()error{
  data,err:=json.MarshalIndent(s.priorityRestore,"","  ")
