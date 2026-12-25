@@ -20,7 +20,7 @@ func setLaunchAtLogin(enabled bool) error {
 		if !enabled && errors.Is(err, registry.ErrNotExist) {
 			return nil
 		}
-		key, err = registry.CreateKey(registry.CURRENT_USER, autoStartRegistryPath, registry.SET_VALUE)
+		key, _, err = registry.CreateKey(registry.CURRENT_USER, autoStartRegistryPath, registry.SET_VALUE)
 		if err != nil {
 			return fmt.Errorf("打开当前用户启动项失败: %w", err)
 		}
