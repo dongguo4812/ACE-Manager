@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
-	"sync"
 	"syscall"
 	"time"
 	"unsafe"
@@ -64,26 +63,33 @@ var targetProcessNames = map[string]struct{}{
 }
 
 func startPlatformMonitor(ctx context.Context, onEvent func(Event), onError func(error)) (func(), error) {
+	monitorCtx, cancel := context.WithCancel(ctx)
 	ready := make(chan error, 1)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		runNativeWMIMonitor(ctx, onEvent, onError, ready)
+		runNativeWMIMonitor(monitorCtx, onEvent, onError, ready)
 	}()
 	select {
 	case err := <-ready:
 		if err != nil {
+			cancel()
 			<-done
 			return nil, err
 		}
 	case <-ctx.Done():
+		cancel()
 		<-done
 		return nil, ctx.Err()
 	case <-time.After(15 * time.Second):
+		cancel()
 		<-done
 		return nil, fmt.Errorf("初始化 Windows WMI 事件监听超时")
 	}
-	return func() { <-done }, nil
+	return func() {
+		cancel()
+		<-done
+	}, nil
 }
 
 func runNativeWMIMonitor(ctx context.Context, onEvent func(Event), onError func(error), ready chan<- error) {
@@ -100,8 +106,8 @@ func runNativeWMIMonitor(ctx context.Context, onEvent func(Event), onError func(
 		ready <- err
 		return
 	}
-	defer startSource.Release()
-	defer stopSource.Release()
+	defer startSource.Close()
+	defer stopSource.Close()
 
 	cache := make(map[uint32]Event)
 	emit := func(event Event) {
@@ -144,7 +150,7 @@ func runNativeWMIMonitor(ctx context.Context, onEvent func(Event), onError func(
 	}
 }
 
-func createProcessEventSources() (*ole.IDispatch, *ole.IDispatch, error) {
+func createProcessEventSources() (*ownedDispatch, *ownedDispatch, error) {
 	unknown, err := oleutil.CreateObject("WbemScripting.SWbemLocator")
 	if err != nil { return nil, nil, fmt.Errorf("创建 WMI 定位器失败: %w", err) }
 	defer unknown.Release()
@@ -182,12 +188,9 @@ func createProcessEventSources() (*ole.IDispatch, *ole.IDispatch, error) {
 		_ = stopVariant.Clear()
 		return nil, nil, fmt.Errorf("WMI 退出事件订阅无效")
 	}
-	// The VARIANTs own the IDispatch references. Keep them alive for the lifetime
-	// of the returned event sources by detaching the references from the variants.
-	startVariant.VT = ole.VT_EMPTY
-	stopVariant.VT = ole.VT_EMPTY
-	return &ownedDispatch{IDispatch: startSource, variant: startVariant}.IDispatch,
-		&ownedDispatch{IDispatch: stopSource, variant: stopVariant}.IDispatch, nil
+	// The VARIANTs own the IDispatch references; keep them alive until Close.
+	return &ownedDispatch{IDispatch: startSource, variant: startVariant},
+		&ownedDispatch{IDispatch: stopSource, variant: stopVariant}, nil
 }
 
 type ownedDispatch struct {
@@ -195,10 +198,13 @@ type ownedDispatch struct {
 	variant *ole.VARIANT
 }
 
-func (d *ownedDispatch) Release() {
+func (d *ownedDispatch) Close() {
 	if d == nil { return }
-	if d.variant != nil { _ = d.variant.Clear() }
-	if d.IDispatch != nil { d.IDispatch.Release() }
+	if d.variant != nil {
+		_ = d.variant.Clear()
+		d.variant = nil
+	}
+	d.IDispatch = nil
 }
 
 func consumeProcessEvent(source *ole.IDispatch, kind string, cache map[uint32]Event, emit func(Event)) error {
