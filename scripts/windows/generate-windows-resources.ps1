@@ -38,9 +38,17 @@ if (-not $NeedsGeneration) {
     exit 0
 }
 
-Write-Host "[ACE Manager] Generating Windows resources from the committed My-LiveHub icon..."
+$WailsCli = Join-Path $ProjectRoot ".tools\bin\wails3.exe"
+if (-not (Test-Path -LiteralPath $WailsCli)) {
+    throw "Wails CLI not found: $WailsCli. Run task setup first."
+}
+
+Write-Host "[ACE Manager] Generating Windows resources with the installed Wails v3.2.0 CLI..."
 Push-Location $BuildRoot
 try {
-    Invoke-Go @("run", "github.com/wailsapp/wails/v3/cmd/wails3@v3.2.0", "generate", "syso", "-arch", "amd64", "-icon", "windows/icon.ico", "-manifest", "windows/wails.exe.manifest", "-out", "../wails_windows_amd64.syso")
+    & $WailsCli generate syso -arch amd64 -icon windows/icon.ico -manifest windows/wails.exe.manifest -out ../wails_windows_amd64.syso
+    if ($LASTEXITCODE -ne 0) {
+        throw "Windows resource generation failed (exit code $LASTEXITCODE)."
+    }
 }
 finally { Pop-Location }
