@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import {computed,onMounted,onUnmounted,ref,watch} from "vue";
-import {AppService} from "../bindings/github.com/dongguo4812/ACE-Manager";
+import {Service} from "../bindings/github.com/dongguo4812/ACE-Manager/internal/app";
 type PageKey="overview"|"instances"|"monitor"|"optimizer"|"settings";
 type ACEInstance={path:string;version:string;sha256:string;signature:string;signatureStatus:string;signer:string;signatureDetail:string;change?:string;previousSha256?:string;manuallyVerified:boolean;verifiedAt?:string};
 type ScanStatus={id:string;state:string;currentPath:string;scannedDirectories:number;foundCandidates:number;instances:ACEInstance[];issues:{path:string;error:string;category:string}[];error:string};
@@ -15,17 +15,17 @@ const pageTitle=computed(()=>({overview:"运行概览",instances:"ACE 实例",mo
 const monitorButtonLabel=computed(()=>monitorStatus.value.state==="running"?"停止监控":"启动监控");
 const monitorButtonDisabled=computed(()=>monitorStatus.value.state==="starting"||monitorStatus.value.state==="stopping");
 const navItems:{key:PageKey;label:string;icon:string;hint?:string}[]=[{key:"overview",label:"概览",icon:"◫"},{key:"instances",label:"ACE 实例",icon:"▣"},{key:"monitor",label:"进程监控",icon:"⌁"},{key:"optimizer",label:"进程优化",icon:"◈"},{key:"settings",label:"设置",icon:"⚙"}];
-onMounted(async()=>{try{currentAppVersion.value=await AppService.GetAppVersion();const s=await AppService.GetLogSettings();retentionDays.value=s.retentionDays;logDirectory.value=s.logDirectory;autoStartMonitor.value=s.autoStartMonitor;launchAtLogin.value=s.launchAtLogin;minimizeToTray.value=s.minimizeToTray;generalSettingsLoaded.value=true;if(autoStartMonitor.value)await startMonitor()}catch(e){generalSettingsLoaded.value=true;console.error("加载应用设置失败",e)}});
+onMounted(async()=>{try{currentAppVersion.value=await Service.GetAppVersion();const s=await Service.GetLogSettings();retentionDays.value=s.retentionDays;logDirectory.value=s.logDirectory;autoStartMonitor.value=s.autoStartMonitor;launchAtLogin.value=s.launchAtLogin;minimizeToTray.value=s.minimizeToTray;generalSettingsLoaded.value=true;if(autoStartMonitor.value)await startMonitor()}catch(e){generalSettingsLoaded.value=true;console.error("加载应用设置失败",e)}});
 onUnmounted(()=>{if(pollHandle)clearInterval(pollHandle);if(monitorPollHandle)clearInterval(monitorPollHandle)});
 watch(activePage,page=>{if(page==="optimizer"&&monitorStatus.value.state==="running")void refreshPriorities()});
 function addScanRoot(){const v=customRoot.value.trim();if(v&&!scanRoots.value.some(x=>x.toLowerCase()===v.toLowerCase()))scanRoots.value.push(v);customRoot.value=""}
 function removeScanRoot(v:string){scanRoots.value=scanRoots.value.filter(x=>x!==v)}
-async function startScan(){if(scanning.value)return;scanError.value="";scanStatus.value=null;try{const id=await AppService.StartACEScan(scanRoots.value);await refreshScan(id);if(pollHandle)clearInterval(pollHandle);pollHandle=setInterval(()=>void refreshScan(id),500)}catch(e){scanError.value=String(e)}}
-async function refreshScan(id:string){try{const s=await AppService.GetACEScanStatus(id);scanStatus.value=s;if(s.state!=="running"&&pollHandle){clearInterval(pollHandle);pollHandle=undefined}}catch(e){scanError.value=String(e);if(pollHandle)clearInterval(pollHandle);pollHandle=undefined}}
-async function cancelScan(){if(scanStatus.value&&scanning.value){try{await AppService.CancelACEScan(scanStatus.value.id)}catch(e){scanError.value=String(e)}}}
+async function startScan(){if(scanning.value)return;scanError.value="";scanStatus.value=null;try{const id=await Service.StartACEScan(scanRoots.value);await refreshScan(id);if(pollHandle)clearInterval(pollHandle);pollHandle=setInterval(()=>void refreshScan(id),500)}catch(e){scanError.value=String(e)}}
+async function refreshScan(id:string){try{const s=await Service.GetACEScanStatus(id);scanStatus.value=s;if(s.state!=="running"&&pollHandle){clearInterval(pollHandle);pollHandle=undefined}}catch(e){scanError.value=String(e);if(pollHandle)clearInterval(pollHandle);pollHandle=undefined}}
+async function cancelScan(){if(scanStatus.value&&scanning.value){try{await Service.CancelACEScan(scanStatus.value.id)}catch(e){scanError.value=String(e)}}}
 async function refreshMonitor(){
  try{
-  monitorStatus.value=await AppService.GetProcessMonitorStatus();
+  monitorStatus.value=await Service.GetProcessMonitorStatus();
   if(monitorStatus.value.state!=="running"){
    priorityMeasurements.value=[];
   }else{
@@ -37,8 +37,8 @@ async function refreshMonitor(){
   if((monitorStatus.value.state==="stopped"||monitorStatus.value.state==="error")&&monitorPollHandle){clearInterval(monitorPollHandle);monitorPollHandle=undefined}
  }catch(e){monitorStatus.value.error=String(e)}
 }
-async function startMonitor(){try{await AppService.StartProcessMonitor();await refreshMonitor();if(monitorPollHandle)clearInterval(monitorPollHandle);monitorPollHandle=setInterval(()=>void refreshMonitor(),500);if(activePage.value==="optimizer")await refreshPriorities()}catch(e){monitorStatus.value.error=String(e);await refreshMonitor()}}
-async function stopMonitor(){try{await AppService.StopProcessMonitor();await refreshMonitor()}catch(e){monitorStatus.value.error=String(e)}}
+async function startMonitor(){try{await Service.StartProcessMonitor();await refreshMonitor();if(monitorPollHandle)clearInterval(monitorPollHandle);monitorPollHandle=setInterval(()=>void refreshMonitor(),500);if(activePage.value==="optimizer")await refreshPriorities()}catch(e){monitorStatus.value.error=String(e);await refreshMonitor()}}
+async function stopMonitor(){try{await Service.StopProcessMonitor();await refreshMonitor()}catch(e){monitorStatus.value.error=String(e)}}
 async function toggleMonitor(){if(monitorButtonDisabled.value)return;if(monitorStatus.value.state==="running"){await stopMonitor()}else{await startMonitor()}}
 function processEventTime(value:string){try{return new Date(value).toLocaleString()}catch{return value}}
 function observedProcessState(names:string[]){
@@ -48,13 +48,13 @@ function observedProcessState(names:string[]){
 }
 async function applyPriority(pid:number){
  priorityBusyPid.value=pid;priorityMessage.value="";
- try{await AppService.ApplyACEProcessPriority(pid);priorityMessage.value="已调整为低（IDLE）优先级；原值已保存，可随时恢复。";await refreshPriorities()}
+ try{await Service.ApplyACEProcessPriority(pid);priorityMessage.value="已调整为低（IDLE）优先级；原值已保存，可随时恢复。";await refreshPriorities()}
  catch(e){priorityMessage.value="调整失败："+String(e)}
  finally{priorityBusyPid.value=0}
 }
 async function restorePriority(pid:number){
  priorityBusyPid.value=pid;priorityMessage.value="";
- try{await AppService.RestoreACEProcessPriority(pid);priorityMessage.value="已执行优先级恢复检查。";await refreshPriorities()}
+ try{await Service.RestoreACEProcessPriority(pid);priorityMessage.value="已执行优先级恢复检查。";await refreshPriorities()}
  catch(e){priorityMessage.value="恢复失败："+String(e)}
  finally{priorityBusyPid.value=0}
 }
@@ -73,19 +73,19 @@ function currentPriorityLabel(pid:number){
 async function refreshPriorities(){
  if(monitorStatus.value.state!=="running"){priorityMeasurements.value=[];return}
  priorityLoading.value=true;priorityError.value="";
- try{priorityMeasurements.value=await AppService.GetACEProcessPriorities()}
+ try{priorityMeasurements.value=await Service.GetACEProcessPriorities()}
  catch(e){priorityError.value=String(e);priorityMeasurements.value=[]}
  finally{priorityLoading.value=false}
 }
 async function checkForUpdates(){
  updateChecking.value=true;updateError.value="";updateInfo.value=null;
- try{const result=await AppService.CheckForUpdates();updateInfo.value=result;currentAppVersion.value=result.currentVersion;updateCheckedAt.value=new Date().toLocaleString()}
+ try{const result=await Service.CheckForUpdates();updateInfo.value=result;currentAppVersion.value=result.currentVersion;updateCheckedAt.value=new Date().toLocaleString()}
  catch(e){updateError.value=String(e)}
  finally{updateChecking.value=false}
 }
-async function saveGeneralSettings(){saving.value=true;settingsMessage.value="";try{await AppService.SetMonitorAutoStart(autoStartMonitor.value);await AppService.SetLaunchAtLogin(launchAtLogin.value);await AppService.SetMinimizeToTray(minimizeToTray.value);settingsMessage.value="常规设置已保存";settingsError.value=false}catch(e){settingsMessage.value="保存失败："+String(e);settingsError.value=true}finally{saving.value=false}}
+async function saveGeneralSettings(){saving.value=true;settingsMessage.value="";try{await Service.SetMonitorAutoStart(autoStartMonitor.value);await Service.SetLaunchAtLogin(launchAtLogin.value);await Service.SetMinimizeToTray(minimizeToTray.value);settingsMessage.value="常规设置已保存";settingsError.value=false}catch(e){settingsMessage.value="保存失败："+String(e);settingsError.value=true}finally{saving.value=false}}
 watch([autoStartMonitor,launchAtLogin,minimizeToTray],()=>{if(generalSettingsLoaded.value)void saveGeneralSettings()});
-async function saveLogSettings(){saving.value=true;settingsMessage.value="";try{await AppService.SetLogRetentionDays(retentionDays.value);settingsMessage.value="日志设置已保存";settingsError.value=false}catch(e){settingsMessage.value="保存失败："+String(e);settingsError.value=true}finally{saving.value=false}}
+async function saveLogSettings(){saving.value=true;settingsMessage.value="";try{await Service.SetLogRetentionDays(retentionDays.value);settingsMessage.value="日志设置已保存";settingsError.value=false}catch(e){settingsMessage.value="保存失败："+String(e);settingsError.value=true}finally{saving.value=false}}
 function signatureLabel(item:ACEInstance){
  const labels:Record<string,string>={valid:"签名有效",invalid:"签名无效",unsigned:"未签名",unable_to_verify:"无法验证"};
  const label=labels[item.signatureStatus]||"无法验证";
@@ -100,7 +100,7 @@ function instanceRunningState(item:ACEInstance){
 async function toggleManualVerification(item:ACEInstance){
  try{
   const next=!item.manuallyVerified;
-  await AppService.SetACEInstanceVerification(item.path,next);
+  await Service.SetACEInstanceVerification(item.path,next);
   item.manuallyVerified=next;
   item.verifiedAt=next?new Date().toISOString():"";
  }catch(e){scanError.value="更新人工核验状态失败："+String(e)}

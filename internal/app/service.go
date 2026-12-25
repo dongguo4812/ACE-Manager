@@ -148,6 +148,7 @@ func New(logger *logging.Logger, appDir, version string) (*Service, error) {
 	return service, nil
 }
 
+//wails:internal
 // SetMinimizeToTrayChanged registers the desktop window behavior callback.
 func (s *Service) SetMinimizeToTrayChanged(callback func(bool)) {
 	s.mu.Lock()
