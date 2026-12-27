@@ -409,8 +409,19 @@ func readWMIUint32(object *ole.IDispatch, name string) uint32 {
 }
 
 func isWBEMTimeout(err error) bool {
+	if err == nil {
+		return false
+	}
+	// WMI may surface a normal NextEvent wait expiration as localized COM
+	// error text instead of the documented WBEM timeout HRESULT.
+	message := strings.ToLower(err.Error())
+	if strings.Contains(message, "超时") || strings.Contains(message, "timed out") || strings.Contains(message, "timeout") {
+		return true
+	}
 	var oleErr *ole.OleError
-	if !errors.As(err, &oleErr) { return false }
+	if !errors.As(err, &oleErr) {
+		return false
+	}
 	code := oleErr.Code()
 	return code == wbemTimedOut || code == wbemSTimedOut
 }
