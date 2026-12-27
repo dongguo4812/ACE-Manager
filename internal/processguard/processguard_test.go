@@ -40,7 +40,6 @@ func TestMatchDoesNotDependOnRuntimePIDsOrCreationTimes(t *testing.T) {
 		PID: 9876, ParentPID: 5432, CreationTime: 999999,
 		Name: rule.Name, Path: rule.Path,
 	}
-	secondParent := Process{PID: 5432, Name: rule.ParentName, Path: rule.ParentPath}
 
 	if !Match(rule, first, firstParent) {
 		t.Fatal("initial process image should match")
