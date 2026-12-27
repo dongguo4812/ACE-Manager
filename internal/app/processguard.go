@@ -124,14 +124,13 @@ func (s *Service) startProcessGuardLocked() {
 	}
 	rules := append([]processguard.Rule(nil), s.guardStatus.Rules...)
 	handler := func(p processguard.Process) {
-		parent := processguard.Process{PID: p.ParentPID}
-		if scanned, err := processguard.Scan(); err == nil {
-			for _, candidate := range scanned {
-				if candidate.PID == p.ParentPID {
-					parent = candidate
-					break
-				}
-			}
+		// Parent identity was resolved by the elevated WMI helper at event
+		// time. Do not rescan all processes in the unelevated desktop process:
+		// protected parent paths may be unreadable there.
+		parent := processguard.Process{
+			PID: p.ParentPID,
+			Name: p.ParentName,
+			Path: p.ParentPath,
 		}
 		for _, rule := range rules {
 			if !processguard.Match(rule, p, parent) {
