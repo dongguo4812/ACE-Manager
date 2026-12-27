@@ -61,6 +61,27 @@ type pgSystemProcessInformation struct {
 }
 
 func Scan() ([]Process, error) {
+	// WMI provides an independent enumeration path. It is intentionally used
+	// first so a malformed/partial native information buffer cannot silently
+	// reduce the visible list to one process.
+	processes, wmiErr := scanWMIProcesses()
+	if wmiErr == nil && len(processes) > 0 {
+		return processes, nil
+	}
+	native, nativeErr := scanNativeProcesses()
+	if nativeErr == nil && len(native) > 0 {
+		return native, nil
+	}
+	if wmiErr != nil && nativeErr != nil {
+		return nil, fmt.Errorf("WMI 枚举失败：%v；Native API 枚举失败：%w", wmiErr, nativeErr)
+	}
+	if wmiErr != nil {
+		return nil, wmiErr
+	}
+	return native, nativeErr
+}
+
+func scanNativeProcesses() ([]Process, error) {
 	buffer, err := querySystemProcessInformation()
 	if err != nil {
 		return nil, err
@@ -110,6 +131,78 @@ func Scan() ([]Process, error) {
 		offset += uintptr(next)
 	}
 	return out, nil
+}
+
+}
+
+func scanWMIProcesses() ([]Process, error) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	if err := ole.CoInitializeEx(0, ole.COINIT_MULTITHREADED); err != nil {
+		return nil, fmt.Errorf("初始化 WMI COM 失败: %w", err)
+	}
+	defer ole.CoUninitialize()
+
+	unknown, err := oleutil.CreateObject("WbemScripting.SWbemLocator")
+	if err != nil { return nil, err }
+	defer unknown.Release()
+	locator, err := unknown.QueryInterface(ole.IID_IDispatch)
+	if err != nil { return nil, err }
+	defer locator.Release()
+
+	server, err := oleutil.CallMethod(locator, "ConnectServer", ".", "root\\cimv2")
+	if err != nil { return nil, err }
+	defer server.Clear()
+	services := server.ToIDispatch()
+	if services == nil { return nil, fmt.Errorf("WMI 服务连接无效") }
+
+	result, err := oleutil.CallMethod(services, "ExecQuery", "SELECT Name, ProcessId, ParentProcessId, ExecutablePath FROM Win32_Process", "WQL", 0)
+	if err != nil { return nil, fmt.Errorf("查询 Win32_Process 失败: %w", err) }
+	defer result.Clear()
+	collection := result.ToIDispatch()
+	if collection == nil { return nil, fmt.Errorf("WMI 进程集合无效") }
+
+	countValue, err := oleutil.GetProperty(collection, "Count")
+	if err != nil { return nil, fmt.Errorf("读取 WMI 进程数量失败: %w", err) }
+	count := variantUint(countValue)
+	countValue.Clear()
+	if count == 0 { return nil, fmt.Errorf("WMI 返回的进程数量为 0") }
+
+	out := make([]Process, 0, count)
+	for i := uint32(0); i < count; i++ {
+		item, itemErr := oleutil.CallMethod(collection, "ItemIndex", int(i))
+		if itemErr != nil { continue }
+		obj := item.ToIDispatch()
+		if obj == nil { item.Clear(); continue }
+		name := getString(obj, "Name")
+		pid := getUint(obj, "ProcessId")
+		parentPID := getUint(obj, "ParentProcessId")
+		path := getString(obj, "ExecutablePath")
+		item.Clear()
+		obj.Release()
+		if pid == 0 { continue }
+		if name == "" { name = filepath.Base(path) }
+		if name == "" { name = fmt.Sprintf("PID %d", pid) }
+		_, created := processDetails(pid)
+		out = append(out, Process{PID: pid, ParentPID: parentPID, Name: name, Path: path, CreationTime: created})
+	}
+	if len(out) == 0 { return nil, fmt.Errorf("WMI 查询到 %d 个条目，但未能读取任何有效 PID", count) }
+	return out, nil
+}
+
+func variantUint(v *ole.VARIANT) uint32 {
+	if v == nil { return 0 }
+	switch x := v.Value().(type) {
+	case uint32: return x
+	case int32: if x > 0 { return uint32(x) }
+	case uint16: return uint32(x)
+	case int16: if x > 0 { return uint32(x) }
+	case uint64: return uint32(x)
+	case int64: if x > 0 { return uint32(x) }
+	case int: if x > 0 { return uint32(x) }
+	case uint: return uint32(x)
+	}
+	return 0
 }
 
 func querySystemProcessInformation() ([]byte, error) {
