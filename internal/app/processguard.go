@@ -27,7 +27,7 @@ func (s *Service) GetProcessGuardStatus() processguard.Status {
 	return status
 }
 
-// AddProcessGuardRules 将用户选中的进程转换为仅按完整映像路径匹配的规则，并立即更新 WMI 订阅。
+// AddProcessGuardRules 将用户选中的进程转换为仅按完整映像路径匹配的规则，并立即更新进程存在状态监控。
 func (s *Service) AddProcessGuardRules(selected []processguard.Process) error {
 	if len(selected) == 0 {
 		return fmt.Errorf("请先选择要加入拦截列表的进程")
@@ -119,7 +119,7 @@ func (s *Service) startProcessGuardLocked() {
 			if !strings.EqualFold(rule.Name, p.Name) {
 				continue
 			}
-			s.logger.Info("进程启动限制收到匹配名称的 WMI 事件", "name", p.Name, "pid", p.PID, "parent_pid", p.ParentPID, "path", p.Path, "creation_time", p.CreationTime, "rule_path", rule.Path)
+			s.logger.Info("进程存在监控发现规则进程", "name", p.Name, "pid", p.PID, "parent_pid", p.ParentPID, "path", p.Path, "creation_time", p.CreationTime, "rule_path", rule.Path)
 			record := processguard.Record{
 				Timestamp: time.Now().UTC().Format(time.RFC3339Nano),
 				Name: p.Name, PID: p.PID, ParentPID: p.ParentPID,
@@ -128,7 +128,7 @@ func (s *Service) startProcessGuardLocked() {
 			switch {
 			case p.Path == "" || p.CreationTime == 0:
 				record.Result = "失败"
-				record.Detail = "已收到 WMI 启动事件，但无法读取当前进程的完整路径或创建时间"
+				record.Detail = "已发现目标进程，但无法读取完整路径或创建时间"
 			case !processguard.Match(rule, p, processguard.Process{}):
 				record.Result = "跳过"
 				record.Detail = "进程名称相同，但完整路径与拦截规则不一致；规则路径：" + rule.Path
@@ -141,7 +141,7 @@ func (s *Service) startProcessGuardLocked() {
 					record.Detail = killErr.Error()
 				} else {
 					record.Result = "已结束"
-					record.Detail = "WMI 发现进程启动后已结束"
+					record.Detail = "进程存在监控发现后已结束"
 				}
 			}
 			s.guardMu.Lock()
@@ -158,7 +158,7 @@ func (s *Service) startProcessGuardLocked() {
 		}
 	}
 	err := s.guard.Start(context.Background(), rules, func(ctx context.Context, rules []processguard.Rule, onProcess func(processguard.Process)) error {
-		s.logger.Info("正在请求管理员辅助进程建立 WMI 监听", "rule_count", len(rules), "rules", rules)
+		s.logger.Info("正在请求管理员辅助进程启动进程存在状态监控", "rule_count", len(rules), "rules", rules)
 		stop, startErr := elevation.StartProcessGuardMonitor(ctx, rules, onProcess, func(message string) {
 			s.logger.Info("进程启动限制监控诊断", "detail", message)
 		}, func(watchErr error) {
@@ -166,14 +166,14 @@ func (s *Service) startProcessGuardLocked() {
 			s.guardStatus.Error = watchErr.Error()
 			s.guardStatus.Watching = false
 			s.guardMu.Unlock()
-			s.logger.Error("进程启动限制 WMI 监听异常", "error", watchErr)
+			s.logger.Error("进程存在状态监控异常", "error", watchErr)
 		})
 		if startErr != nil {
 			s.guardMu.Lock()
 			s.guardStatus.Error = startErr.Error()
 			s.guardStatus.Watching = false
 			s.guardMu.Unlock()
-			s.logger.Error("启动管理员进程启动限制 WMI 监听失败", "error", startErr)
+			s.logger.Error("启动管理员进程存在状态监控失败", "error", startErr)
 			return startErr
 		}
 		<-ctx.Done()
@@ -187,7 +187,7 @@ func (s *Service) startProcessGuardLocked() {
 	}
 	s.guardStatus.Watching = true
 	s.guardStatus.Error = ""
-	s.logger.Info("进程启动限制监听启动请求已接受；等待管理员辅助进程确认 WMI 订阅就绪", "rule_count", len(rules), "rules", rules)
+	s.logger.Info("进程存在状态监控启动请求已接受；等待管理员辅助进程确认轮询就绪", "rule_count", len(rules), "rules", rules)
 }
 
 func (s *Service) loadProcessGuard() error {
