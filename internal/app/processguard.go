@@ -1,0 +1,124 @@
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/dongguo4812/ACE-Manager/internal/elevation"
+	"github.com/dongguo4812/ACE-Manager/internal/processguard"
+)
+
+// ScanGuardProcesses 手动扫描当前 Windows 进程；扫描本身不会结束任何进程。
+func (s *Service) ScanGuardProcesses() ([]processguard.Process,error) {
+	return processguard.Scan()
+}
+
+func (s *Service) GetProcessGuardStatus() processguard.Status {
+	s.guardMu.Lock()
+	defer s.guardMu.Unlock()
+	status:=s.guardStatus
+	status.Rules=append([]processguard.Rule(nil),s.guardStatus.Rules...)
+	status.History=append([]processguard.Record(nil),s.guardStatus.History...)
+	return status
+}
+
+// AddProcessGuardRules 将用户选中的 PID 转换为带完整路径及父进程约束的规则，并立即更新 WMI 订阅。
+func (s *Service) AddProcessGuardRules(pids []uint32) error {
+	if len(pids)==0{return fmt.Errorf("请先选择要加入拦截列表的进程")}
+	processes,err:=processguard.Scan();if err!=nil{return err}
+	byPID:=make(map[uint32]processguard.Process,len(processes))
+	for _,p:=range processes{byPID[p.PID]=p}
+	s.guardMu.Lock()
+	defer s.guardMu.Unlock()
+	for _,pid:=range pids{
+		p,ok:=byPID[pid];if !ok{return fmt.Errorf("PID %d 已不存在，请重新扫描",pid)}
+		parent:=byPID[p.ParentPID]
+		rule,ruleErr:=processguard.NormalizeRule(p,parent);if ruleErr!=nil{return ruleErr}
+		duplicate:=false
+		for _,existing:=range s.guardStatus.Rules{if strings.EqualFold(filepath.Clean(existing.Path),filepath.Clean(rule.Path)){duplicate=true;break}}
+		if !duplicate{s.guardStatus.Rules=append(s.guardStatus.Rules,rule)}
+	}
+	if err=s.persistProcessGuardLocked();err!=nil{return err}
+	if s.guardStatus.Enabled { s.restartProcessGuardLocked() }
+	return nil
+}
+
+func (s *Service) RemoveProcessGuardRule(path string) error {
+	s.guardMu.Lock();defer s.guardMu.Unlock()
+	kept:=make([]processguard.Rule,0,len(s.guardStatus.Rules))
+	for _,r:=range s.guardStatus.Rules{if !strings.EqualFold(filepath.Clean(r.Path),filepath.Clean(path)){kept=append(kept,r)}}
+	s.guardStatus.Rules=kept
+	if err:=s.persistProcessGuardLocked();err!=nil{return err}
+	if s.guardStatus.Enabled {s.restartProcessGuardLocked()}
+	return nil
+}
+
+func (s *Service) SetProcessGuardEnabled(enabled bool) error {
+	s.guardMu.Lock();defer s.guardMu.Unlock()
+	if enabled&&len(s.guardStatus.Rules)==0{return fmt.Errorf("拦截列表为空，请先扫描并添加目标进程")}
+	s.guardStatus.Enabled=enabled
+	if enabled{s.startProcessGuardLocked()}else{s.guard.Stop();s.guardStatus.Watching=false}
+	return s.persistProcessGuardLocked()
+}
+
+func (s *Service) restartProcessGuardLocked() {
+	s.guard.Stop()
+	s.guardStatus.Watching=false
+	s.startProcessGuardLocked()
+}
+
+func (s *Service) startProcessGuardLocked() {
+	if !s.guardStatus.Enabled||len(s.guardStatus.Rules)==0{return}
+	rules:=append([]processguard.Rule(nil),s.guardStatus.Rules...)
+	err:=s.guard.Start(context.Background(),rules,func(ctx context.Context,rules []processguard.Rule,_ func(processguard.Process))error{
+		return processguard.Watch(ctx,rules,func(p processguard.Process){
+			parent:=processguard.Process{PID:p.ParentPID}
+			if scanned,e:=processguard.Scan();e==nil{for _,candidate:=range scanned{if candidate.PID==p.ParentPID{parent=candidate;break}}}
+			for _,rule:=range rules{
+				if !processguard.Match(rule,p,parent){continue}
+				record:=processguard.Record{Timestamp:time.Now().UTC().Format(time.RFC3339Nano),Name:p.Name,PID:p.PID,ParentPID:p.ParentPID,ParentName:parent.Name,Path:p.Path}
+				if processguard.IsProtected(p.Name){record.Result="拒绝";record.Detail="核心进程保护"}
+				else if p.Path==""{record.Result="失败";record.Detail="无法读取完整映像路径"}
+				else if killErr:=elevation.TerminateProcess(p.PID,p.CreationTime,p.Path);killErr!=nil{record.Result="失败";record.Detail=killErr.Error()}
+				else{record.Result="已结束";record.Detail="WMI 发现进程启动后已结束"}
+				s.guardMu.Lock()
+				s.guardStatus.History=append(s.guardStatus.History,record)
+				if len(s.guardStatus.History)>100{s.guardStatus.History=append([]processguard.Record(nil),s.guardStatus.History[len(s.guardStatus.History)-100:]...)}
+				if saveErr:=s.persistProcessGuardLocked();saveErr!=nil{s.logger.Error("保存进程拦截历史失败","error",saveErr)}
+				s.guardMu.Unlock()
+				s.logger.Info("进程启动限制处理结果","name",p.Name,"pid",p.PID,"parent_pid",p.ParentPID,"path",p.Path,"result",record.Result,"detail",record.Detail)
+				return
+			}
+		})
+	})
+	if err!=nil{s.guardStatus.Error=err.Error();s.logger.Error("启动进程启动限制监听失败","error",err);return}
+	s.guardStatus.Watching=true
+	s.guardStatus.Error=""
+}
+
+func (s *Service) loadProcessGuard() error {
+	data,err:=os.ReadFile(s.guardRulesPath)
+	if os.IsNotExist(err){return nil};if err!=nil{return err}
+	var status processguard.Status
+	if err=json.Unmarshal(data,&status);err!=nil{return fmt.Errorf("解析进程启动限制配置失败: %w",err)}
+	if status.Rules==nil{status.Rules=[]processguard.Rule{}}
+	if status.History==nil{status.History=[]processguard.Record{}}
+	s.guardMu.Lock();s.guardStatus=status
+	if status.Enabled{s.startProcessGuardLocked()}
+	s.guardMu.Unlock()
+	return nil
+}
+
+func (s *Service) persistProcessGuardLocked() error {
+	data,err:=json.MarshalIndent(s.guardStatus,"","  ");if err!=nil{return err}
+	if err=os.MkdirAll(filepath.Dir(s.guardRulesPath),0700);err!=nil{return err}
+	tmp:=s.guardRulesPath+".tmp"
+	if err=os.WriteFile(tmp,data,0600);err!=nil{return err}
+	if err=os.Rename(tmp,s.guardRulesPath);err!=nil{_ = os.Remove(tmp);return err}
+	return nil
+}
