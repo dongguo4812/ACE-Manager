@@ -374,16 +374,27 @@ func Watch(ctx context.Context, rules []Rule, onProcess func(Process)) error {
 		parent := getUint(obj, "ParentProcessID")
 		v.Clear()
 		if pid == 0 || name == "" { continue }
-		// Resolve only the newly started process image. Parent identity is
-		// intentionally irrelevant to rule matching and termination.
-		path := imagePath(pid)
+		// A process-start trace can arrive before Windows exposes its image
+		// path. Retry briefly and read path + creation time from the same handle.
+		var path string
+		var created uint64
+		for attempt := 0; attempt < 20; attempt++ {
+			path, created = processDetails(pid)
+			if path != "" && created != 0 {
+				break
+			}
+			if ctx.Err() != nil {
+				break
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
 		if onProcess != nil {
 			onProcess(Process{
 				PID: pid,
 				ParentPID: parent,
 				Name: name,
 				Path: path,
-				CreationTime: creationTime(pid),
+				CreationTime: created,
 			})
 		}
 	}
