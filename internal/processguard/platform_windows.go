@@ -4,6 +4,7 @@ package processguard
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"runtime"
@@ -27,7 +28,7 @@ var (
 	pgClose=pgKernel32.NewProc("CloseHandle")
 )
 
-type entry32 struct { Size,Usage,PID uint32; Heap uintptr; Module,Threads uint32; Parent uint32; Priority int32; Flags uint32; Exe [260]uint16 }
+type entry32 struct { Size,Usage,PID uint32; Heap uintptr; Module,Threads uint32; Priority int32; Flags uint32; Parent uint32; Exe [260]uint16 }
 
 func Scan() ([]Process,error) {
 	h,_,e:=pgCreateSnapshot.Call(snapProcess,0)
@@ -39,7 +40,7 @@ func Scan() ([]Process,error) {
 	if ok==0 { return nil,fmt.Errorf("读取进程快照失败: %w",e) }
 	for {
 		name:=syscall.UTF16ToString(ent.Exe[:])
-		items[ent.PID]=Process{PID:ent.PID,ParentPID:ent.Parent,Name:name,Path:imagePath(ent.PID)}
+		items[ent.PID]=Process{PID:ent.PID,ParentPID:ent.Parent,Name:name,Path:imagePath(ent.PID),CreationTime:creationTime(ent.PID)}
 		ent.Size=uint32(unsafe.Sizeof(entry32{}))
 		ok,_,_=pgProcessNext.Call(h,uintptr(unsafe.Pointer(&ent)))
 		if ok==0 { break }
@@ -48,6 +49,8 @@ func Scan() ([]Process,error) {
 	for _,p:=range items { out=append(out,p) }
 	return out,nil
 }
+
+func creationTime(pid uint32) uint64 { h,_,_:=pgOpenProcess.Call(0x1000,0,uintptr(pid)); if h==0{return 0}; defer pgClose.Call(h); var created,exited,kernel,user syscall.Filetime; ok,_,_:=pgKernel32.NewProc("GetProcessTimes").Call(h,uintptr(unsafe.Pointer(&created)),uintptr(unsafe.Pointer(&exited)),uintptr(unsafe.Pointer(&kernel)),uintptr(unsafe.Pointer(&user))); if ok==0{return 0}; return uint64(created.HighDateTime)<<32|uint64(created.LowDateTime) }
 
 func imagePath(pid uint32) string {
 	h,_,_:=pgOpenProcess.Call(0x1000,0,uintptr(pid)); if h==0{return ""}
@@ -84,7 +87,7 @@ func Watch(ctx context.Context,rules []Rule,onProcess func(Process)) error {
 		if pid==0||name==""{continue}
 		path:=imagePath(pid); parentPath:=imagePath(parent)
 		parentName:=filepath.Base(parentPath); if parentName=="."{parentName=""}
-		if onProcess!=nil {onProcess(Process{PID:pid,ParentPID:parent,Name:name,Path:path})}
+		if onProcess!=nil {onProcess(Process{PID:pid,ParentPID:parent,Name:name,Path:path,CreationTime:creationTime(pid)})}
 	}
 	return nil
 }
