@@ -139,7 +139,7 @@ func priorityLabel(value uint32) string {
  }
 }
 
-// syncTFTClientPriority 仅在独立 TFT 游戏进程运行期间降低 LOL 客户端优先级。
+// syncTFTClientPriority 在任一指定的 TFT 或 LOL 游戏进程运行期间降低 LOL 客户端优先级。
 func (s *Service) syncTFTClientPriority() {
  s.monitorMu.RLock()
  active := append([]processwatch.Event(nil), s.monitorStatus.ActiveProcesses...)
@@ -148,7 +148,9 @@ func (s *Service) syncTFTClientPriority() {
  tftRunning := false
  clients := make(map[uint32]processwatch.Event)
  for _, event := range active {
-  if strings.EqualFold(event.ProcessName, "TFTTencentClient-Win64-Shipping.exe") || strings.EqualFold(event.ProcessName, "TFTTencentClient.exe") {
+  if strings.EqualFold(event.ProcessName, "TFTTencentClient-Win64-Shipping.exe") ||
+   strings.EqualFold(event.ProcessName, "TFTTencentClient.exe") ||
+   strings.EqualFold(event.ProcessName, "League of Legends.exe") {
    tftRunning = true
   }
   if strings.EqualFold(event.ProcessName, "LeagueClient.exe") && event.ProcessID != 0 {
@@ -162,7 +164,7 @@ func (s *Service) syncTFTClientPriority() {
  s.restoreTFTClientPriorities()
 }
 
-// lowerTFTCompanionClientPriority 将运行中的 LeagueClient.exe 调整为低（IDLE），
+// lowerTFTCompanionClientPriority 在任一触发进程运行期间，将 LeagueClient.exe 调整为低（IDLE），
 // 只使用已经建立的管理员会话，不会因自动优化再次弹出 UAC。
 func (s *Service) lowerTFTCompanionClientPriority(clients map[uint32]processwatch.Event) {
  if len(clients) == 0 {
@@ -245,12 +247,12 @@ func (s *Service) lowerTFTCompanionClientPriority(clients map[uint32]processwatc
    s.logger.Warn("自动降低 LOL 客户端优先级失败", "pid", pid, "error", err)
    continue
   }
-  s.appendPriorityHistoryEvent(pid, event.ProcessName, fmt.Sprintf("检测到国服云顶之弈进程，已将 LOL 客户端优先级从 %s 调整为低（IDLE）。", priorityLabel(state.PriorityClass)))
-  s.logger.Info("检测到 TFT 游戏进程，已将 LOL 客户端调整为低（IDLE）优先级", "pid", pid, "path", state.ExecutablePath, "original_priority", state.PriorityClass, "applied_priority", priority.PriorityIdle)
+  s.appendPriorityHistoryEvent(pid, event.ProcessName, fmt.Sprintf("检测到 TFT/LOL 游戏进程，已将 LOL 客户端优先级从 %s 调整为低（IDLE）。", priorityLabel(state.PriorityClass)))
+  s.logger.Info("检测到 TFT/LOL 游戏进程，已将 LOL 客户端调整为低（IDLE）优先级", "pid", pid, "path", state.ExecutablePath, "original_priority", state.PriorityClass, "applied_priority", priority.PriorityIdle)
  }
 }
 
-// restoreTFTClientPriorities 在 TFT 结束、进程监控停止或监听异常时恢复 LOL 客户端原优先级。
+// restoreTFTClientPriorities 在三个触发进程全部退出、进程监控停止或监听异常时恢复 LOL 客户端原优先级。
 func (s *Service) restoreTFTClientPriorities() {
  s.monitorMu.RLock()
  activeClients := make(map[uint32]struct{})
@@ -291,7 +293,7 @@ func (s *Service) restoreTFTClientPriorities() {
     s.logger.Warn("恢复 LOL 客户端原优先级失败，保留恢复记录以便重试", "pid", pid, "error", err)
     continue
    }
-   s.appendPriorityHistoryEvent(pid, record.ProcessName, fmt.Sprintf("云顶之弈进程已退出，LOL 客户端优先级已从低（IDLE）恢复为 %s。", priorityLabel(record.OriginalPriority)))
+   s.appendPriorityHistoryEvent(pid, record.ProcessName, fmt.Sprintf("TFT/LOL 游戏进程已全部退出，LOL 客户端优先级已从低（IDLE）恢复为 %s。", priorityLabel(record.OriginalPriority)))
    s.logger.Info("已恢复 LOL 客户端原优先级", "pid", pid, "priority", record.OriginalPriority)
   } else {
    s.logger.Warn("跳过 LOL 客户端优先级恢复：当前值已被外部修改", "pid", pid, "current_priority", state.PriorityClass)
