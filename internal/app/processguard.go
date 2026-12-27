@@ -29,33 +29,46 @@ func (s *Service) GetProcessGuardStatus() processguard.Status {
 
 // AddProcessGuardRules 将用户选中的 PID 转换为带完整路径及父进程约束的规则，并立即更新 WMI 订阅。
 func (s *Service) AddProcessGuardRules(selected []processguard.Process) error {
-	if len(selected)==0{return fmt.Errorf("请先选择要加入拦截列表的进程")}
+	if len(selected)==0 { return fmt.Errorf("请先选择要加入拦截列表的进程") }
 	processes,err:=processguard.Scan();if err!=nil{return err}
 	byPID:=make(map[uint32]processguard.Process,len(processes))
-	for _,p:=range processes{byPID[p.PID]=p}
+	for _,p:=range processes { byPID[p.PID]=p }
 	s.guardMu.Lock()
-	defer s.guardMu.Unlock()
-	for _,snapshot:=range selected{
-		p,ok:=byPID[snapshot.PID];if !ok{return fmt.Errorf("PID %d 已不存在，请重新扫描",snapshot.PID)}
-		if p.CreationTime==0 || p.CreationTime!=snapshot.CreationTime || !strings.EqualFold(filepath.Clean(p.Path),filepath.Clean(snapshot.Path)) { return fmt.Errorf("PID %d 的进程身份已变化，请重新扫描后再添加",snapshot.PID) }
+	nextRules:=append([]processguard.Rule(nil),s.guardStatus.Rules...)
+	for _,snapshot:=range selected {
+		p,ok:=byPID[snapshot.PID]
+		if !ok { s.guardMu.Unlock();return fmt.Errorf("PID %d 已不存在，请重新扫描",snapshot.PID) }
+		if p.CreationTime==0 || p.CreationTime!=snapshot.CreationTime || !strings.EqualFold(filepath.Clean(p.Path),filepath.Clean(snapshot.Path)) {
+			s.guardMu.Unlock();return fmt.Errorf("PID %d 的进程身份已变化，请重新扫描后再添加",snapshot.PID)
+		}
 		parent:=byPID[p.ParentPID]
-		rule,ruleErr:=processguard.NormalizeRule(p,parent);if ruleErr!=nil{return ruleErr}
+		rule,ruleErr:=processguard.NormalizeRule(p,parent)
+		if ruleErr!=nil { s.guardMu.Unlock();return ruleErr }
 		duplicate:=false
-		for _,existing:=range s.guardStatus.Rules{if strings.EqualFold(filepath.Clean(existing.Path),filepath.Clean(rule.Path)){duplicate=true;break}}
-		if !duplicate{s.guardStatus.Rules=append(s.guardStatus.Rules,rule)}
+		for _,existing:=range nextRules { if strings.EqualFold(filepath.Clean(existing.Path),filepath.Clean(rule.Path)) { duplicate=true;break } }
+		if !duplicate { nextRules=append(nextRules,rule) }
 	}
-	if err=s.persistProcessGuardLocked();err!=nil{return err}
+	previous:=s.guardStatus.Rules
+	s.guardStatus.Rules=nextRules
+	if err=s.persistProcessGuardLocked();err!=nil { s.guardStatus.Rules=previous;s.guardMu.Unlock();return err }
 	if s.guardStatus.Enabled { s.restartProcessGuardLocked() }
+	s.guardMu.Unlock()
 	return nil
 }
 
 func (s *Service) RemoveProcessGuardRule(path string) error {
-	s.guardMu.Lock();defer s.guardMu.Unlock()
-	kept:=make([]processguard.Rule,0,len(s.guardStatus.Rules))
-	for _,r:=range s.guardStatus.Rules{if !strings.EqualFold(filepath.Clean(r.Path),filepath.Clean(path)){kept=append(kept,r)}}
+	s.guardMu.Lock()
+	previousRules:=s.guardStatus.Rules
+	previousEnabled:=s.guardStatus.Enabled
+	kept:=make([]processguard.Rule,0,len(previousRules))
+	for _,r:=range previousRules { if !strings.EqualFold(filepath.Clean(r.Path),filepath.Clean(path)) { kept=append(kept,r) } }
 	s.guardStatus.Rules=kept
-	if err:=s.persistProcessGuardLocked();err!=nil{return err}
-	if s.guardStatus.Enabled {s.restartProcessGuardLocked()}
+	if len(kept)==0 { s.guardStatus.Enabled=false }
+	if err:=s.persistProcessGuardLocked();err!=nil { s.guardStatus.Rules=previousRules;s.guardStatus.Enabled=previousEnabled;s.guardMu.Unlock();return err }
+	enabled:=s.guardStatus.Enabled
+	if enabled { s.restartProcessGuardLocked() }
+	s.guardMu.Unlock()
+	if !enabled { s.guard.Stop();s.guardMu.Lock();s.guardStatus.Watching=false;s.guardMu.Unlock() }
 	return nil
 }
 
