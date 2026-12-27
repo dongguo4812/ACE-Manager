@@ -407,8 +407,20 @@ func getUint(d *ole.IDispatch, n string) uint32 {
 }
 
 func isTimeout(err error) bool {
+	if err == nil {
+		return false
+	}
+	// SWbemEventSource.NextEvent reports its normal wait expiration through
+	// localized COM error text on some Windows/Provider combinations rather
+	// than one of the two WBEM HRESULTs below.
+	message := strings.ToLower(err.Error())
+	if strings.Contains(message, "超时") || strings.Contains(message, "timed out") || strings.Contains(message, "timeout") {
+		return true
+	}
 	var oe *ole.OleError
-	if !errors.As(err, &oe) { return false }
+	if !errors.As(err, &oe) {
+		return false
+	}
 	c := oe.Code()
 	return c == 0x80043001 || c == 0x00040004
 }
