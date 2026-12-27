@@ -71,7 +71,7 @@ func (g *Guard) Stop() {
 	cancel,done:=g.cancel,g.done
 	g.cancel=nil;g.done=nil
 	g.mu.Unlock()
-	if cancel!=nil { cancel(); <-done }
+	if cancel!=nil { cancel(); _ = done }
 }
 
 func NormalizeRule(p Process, parent Process) (Rule,error) {
