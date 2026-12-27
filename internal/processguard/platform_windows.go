@@ -28,7 +28,7 @@ var (
 	pgClose=pgKernel32.NewProc("CloseHandle")
 )
 
-type entry32 struct { Size,Usage,PID uint32; Heap uintptr; Module,Threads uint32; Priority int32; Flags uint32; Parent uint32; Exe [260]uint16 }
+type entry32 struct { Size,Usage,PID uint32; Heap uintptr; Module,Threads,Parent uint32; Priority int32; Flags uint32; Exe [260]uint16 }
 
 func Scan() ([]Process,error) {
 	h,_,e:=pgCreateSnapshot.Call(snapProcess,0)
