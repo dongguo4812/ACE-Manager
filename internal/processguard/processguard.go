@@ -13,6 +13,8 @@ type Process struct {
 	ParentPID uint32 `json:"parentPid"`
 	Name string `json:"name"`
 	Path string `json:"path"`
+	ParentName string `json:"parentName,omitempty"`
+	ParentPath string `json:"parentPath,omitempty"`
 	CreationTime uint64 `json:"creationTime"`
 }
 
