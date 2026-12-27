@@ -303,6 +303,7 @@ func (s *UpdateService) InstallUpdate() (resultErr error) {
 	}
 	tempDir := findResumableWorkspace(workspaceRoot, s.asset.Name)
 	if tempDir == "" {
+		var err error
 		tempDir, err = createUpdateWorkspace(workspaceRoot)
 		if err != nil { return fmt.Errorf("创建更新临时目录失败：%w", err) }
 	}
