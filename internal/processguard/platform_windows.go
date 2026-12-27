@@ -20,6 +20,8 @@ import (
 const snapProcess=0x00000002
 var (
 	pgKernel32=syscall.NewLazyDLL("kernel32.dll")
+	pgPSAPI=syscall.NewLazyDLL("psapi.dll")
+	pgEnumProcesses=pgPSAPI.NewProc("EnumProcesses")
 	pgCreateSnapshot=pgKernel32.NewProc("CreateToolhelp32Snapshot")
 	pgProcessFirst=pgKernel32.NewProc("Process32FirstW")
 	pgProcessNext=pgKernel32.NewProc("Process32NextW")
@@ -32,24 +34,58 @@ var (
 type entry32 struct { Size,Usage,PID uint32; Heap uintptr; Module,Threads,Parent uint32; Priority int32; Flags uint32; Exe [260]uint16 }
 
 func Scan() ([]Process,error) {
-	h,_,e:=pgCreateSnapshot.Call(snapProcess,0)
-	if h==^uintptr(0) { return nil,fmt.Errorf("创建进程快照失败: %w",e) }
-	defer pgClose.Call(h)
-	items:=map[uint32]Process{}
-	pathBuffer:=make([]uint16,32768)
-	ent:=entry32{Size:uint32(unsafe.Sizeof(entry32{}))}
-	ok,_,e:=pgProcessFirst.Call(h,uintptr(unsafe.Pointer(&ent)))
-	if ok==0 { return nil,fmt.Errorf("读取进程快照失败: %w",e) }
+	// EnumProcesses 枚举系统中的 PID，不依赖 PROCESSENTRY32 的结构布局；
+	// Toolhelp 快照仅用于补充父 PID 和在映像路径不可读时的进程名。
+	pids:=make([]uint32,4096)
 	for {
-		name:=syscall.UTF16ToString(ent.Exe[:])
-		path,created:=processDetailsWithBuffer(ent.PID,pathBuffer)
-		items[ent.PID]=Process{PID:ent.PID,ParentPID:ent.Parent,Name:name,Path:path,CreationTime:created}
-		ent.Size=uint32(unsafe.Sizeof(entry32{}))
-		ok,_,_=pgProcessNext.Call(h,uintptr(unsafe.Pointer(&ent)))
-		if ok==0 { break }
+		var needed uint32
+		ok,_,err:=pgEnumProcesses.Call(
+			uintptr(unsafe.Pointer(&pids[0])),
+			uintptr(len(pids)*int(unsafe.Sizeof(uint32(0)))),
+			uintptr(unsafe.Pointer(&needed)),
+		)
+		if ok==0 { return nil,fmt.Errorf("枚举 Windows 进程失败: %w",err) }
+		count:=int(needed)/int(unsafe.Sizeof(uint32(0)))
+		if count<len(pids) {
+			pids=pids[:count]
+			break
+		}
+		if len(pids)>=1<<20 { return nil,fmt.Errorf("Windows 进程数量异常，无法完成枚举") }
+		pids=make([]uint32,len(pids)*2)
 	}
-	out:=make([]Process,0,len(items))
-	for _,p:=range items { out=append(out,p) }
+
+	parentPIDs:=make(map[uint32]uint32,len(pids))
+	names:=make(map[uint32]string,len(pids))
+	snapshot,_,snapErr:=pgCreateSnapshot.Call(snapProcess,0)
+	if snapshot!=^uintptr(0) {
+		ent:=entry32{Size:uint32(unsafe.Sizeof(entry32{}))}
+		if first,_,_:=pgProcessFirst.Call(snapshot,uintptr(unsafe.Pointer(&ent))); first!=0 {
+			for {
+				parentPIDs[ent.PID]=ent.Parent
+				names[ent.PID]=syscall.UTF16ToString(ent.Exe[:])
+				ent.Size=uint32(unsafe.Sizeof(entry32{}))
+				next,_,_:=pgProcessNext.Call(snapshot,uintptr(unsafe.Pointer(&ent)))
+				if next==0 { break }
+			}
+		}
+		pgClose.Call(snapshot)
+	} else {
+		_ = snapErr // PID 枚举仍可继续；父 PID 信息允许暂缺。
+	}
+
+	out:=make([]Process,0,len(pids))
+	pathBuffer:=make([]uint16,32768)
+	for _,pid:=range pids {
+		if pid==0 { continue }
+		path,created:=processDetailsWithBuffer(pid,pathBuffer)
+		name:=names[pid]
+		if path!="" {
+			base:=filepath.Base(path)
+			if base!="." && base!="" { name=base }
+		}
+		if name=="" { continue }
+		out=append(out,Process{PID:pid,ParentPID:parentPIDs[pid],Name:name,Path:path,CreationTime:created})
+	}
 	return out,nil
 }
 
