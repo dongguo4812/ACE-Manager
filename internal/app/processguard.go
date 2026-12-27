@@ -113,10 +113,10 @@ func (s *Service) startProcessGuardLocked() {
 	}
 	rules := append([]processguard.Rule(nil), s.guardStatus.Rules...)
 	handler := func(p processguard.Process) {
-		// Match only the current process executable path. Parent data is
-		// retained for history/display, never used as an interception condition.
+		// WMI subscribes by executable name; always record what happened for
+		// that name so a missing path or a path mismatch cannot fail silently.
 		for _, rule := range rules {
-			if !processguard.Match(rule, p, processguard.Process{}) {
+			if !strings.EqualFold(rule.Name, p.Name) {
 				continue
 			}
 			record := processguard.Record{
@@ -124,18 +124,24 @@ func (s *Service) startProcessGuardLocked() {
 				Name: p.Name, PID: p.PID, ParentPID: p.ParentPID,
 				ParentName: p.ParentName, Path: p.Path,
 			}
-			if processguard.IsProtected(p.Name) {
+			switch {
+			case p.Path == "" || p.CreationTime == 0:
+				record.Result = "失败"
+				record.Detail = "已收到 WMI 启动事件，但无法读取当前进程的完整路径或创建时间"
+			case !processguard.Match(rule, p, processguard.Process{}):
+				record.Result = "跳过"
+				record.Detail = "进程名称相同，但完整路径与拦截规则不一致；规则路径：" + rule.Path
+			case processguard.IsProtected(p.Name):
 				record.Result = "拒绝"
 				record.Detail = "核心进程保护"
-			} else if p.Path == "" || p.CreationTime == 0 {
-				record.Result = "失败"
-				record.Detail = "无法读取完整映像路径或进程创建时间"
-			} else if killErr := elevation.TerminateProcess(p.PID, p.CreationTime, p.Path); killErr != nil {
-				record.Result = "失败"
-				record.Detail = killErr.Error()
-			} else {
-				record.Result = "已结束"
-				record.Detail = "WMI 发现进程启动后已结束"
+			default:
+				if killErr := elevation.TerminateProcess(p.PID, p.CreationTime, p.Path); killErr != nil {
+					record.Result = "失败"
+					record.Detail = killErr.Error()
+				} else {
+					record.Result = "已结束"
+					record.Detail = "WMI 发现进程启动后已结束"
+				}
 			}
 			s.guardMu.Lock()
 			s.guardStatus.History = append(s.guardStatus.History, record)
