@@ -331,6 +331,16 @@ func serveHelper(conn net.Conn) error {
 				res.Error = "进程启动限制拦截列表为空"
 				break
 			}
+			// The watcher must resolve the current parent executable image,
+			// not compare its volatile PID with a PID saved before reboot.
+			// Enable the helper's debug privilege before querying protected
+			// parent processes so parent-path matching does not silently fail
+			// merely because the desktop process cannot read that image.
+			if err := enableDebugPrivilege(); err != nil {
+				res.OK = false
+				res.Error = fmt.Sprintf("启用进程身份读取权限失败: %v", err)
+				break
+			}
 			guardCtx, cancel := context.WithCancel(context.Background())
 			guardCancel = cancel
 			guardErrMu.Lock()
