@@ -28,15 +28,16 @@ func (s *Service) GetProcessGuardStatus() processguard.Status {
 }
 
 // AddProcessGuardRules 将用户选中的 PID 转换为带完整路径及父进程约束的规则，并立即更新 WMI 订阅。
-func (s *Service) AddProcessGuardRules(pids []uint32) error {
-	if len(pids)==0{return fmt.Errorf("请先选择要加入拦截列表的进程")}
+func (s *Service) AddProcessGuardRules(selected []processguard.Process) error {
+	if len(selected)==0{return fmt.Errorf("请先选择要加入拦截列表的进程")}
 	processes,err:=processguard.Scan();if err!=nil{return err}
 	byPID:=make(map[uint32]processguard.Process,len(processes))
 	for _,p:=range processes{byPID[p.PID]=p}
 	s.guardMu.Lock()
 	defer s.guardMu.Unlock()
-	for _,pid:=range pids{
-		p,ok:=byPID[pid];if !ok{return fmt.Errorf("PID %d 已不存在，请重新扫描",pid)}
+	for _,snapshot:=range selected{
+		p,ok:=byPID[snapshot.PID];if !ok{return fmt.Errorf("PID %d 已不存在，请重新扫描",snapshot.PID)}
+		if p.CreationTime==0 || p.CreationTime!=snapshot.CreationTime || !strings.EqualFold(filepath.Clean(p.Path),filepath.Clean(snapshot.Path)) { return fmt.Errorf("PID %d 的进程身份已变化，请重新扫描后再添加",snapshot.PID) }
 		parent:=byPID[p.ParentPID]
 		rule,ruleErr:=processguard.NormalizeRule(p,parent);if ruleErr!=nil{return ruleErr}
 		duplicate:=false
