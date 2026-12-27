@@ -8,7 +8,7 @@ type ProcessEvent={type:string;processName:string;processId:number;parentProcess
 type MonitorStatus={state:string;startedAt:string;events:ProcessEvent[];activeProcesses:ProcessEvent[];error:string};
 type ACEProcessPriority={processName:string;processId:number;priorityClass:number;priorityManaged:boolean;error:string};
 type UpdateInfo={currentVersion:string;hasRelease:boolean;latestVersion:string;releaseName:string;releaseNotes:string;releaseUrl:string;publishedAt:string;updateAvailable:boolean;currentNewer:boolean;packageType:string;assetName:string;assetSize:number};
-type UpdateProgress={stage:string;percentage:number;downloaded:number;total:number};
+type UpdateProgress={stage:string;percentage:number;downloaded:number;total:number;speed:number};
 type GuardProcess={pid:number;parentPid:number;name:string;path:string;creationTime:number;depth?:number};
 type GuardRule={name:string;path:string;parentName?:string;parentPath?:string;addedAt:string};
 type GuardRecord={timestamp:string;name:string;pid:number;parentPid:number;parentName:string;path:string;result:string;detail?:string};
@@ -108,12 +108,14 @@ function formatBytes(value:number){
  if(value<1024*1024)return (value/1024).toFixed(1)+" KB";
  return (value/1024/1024).toFixed(1)+" MB";
 }
+function formatDownloadSpeed(value:number){return formatBytes(value)+"/s"}
+function updateRemainingLabel(){const remaining=Math.max(0,updateProgress.value.total-updateProgress.value.downloaded),speed=updateProgress.value.speed;if(speed<=0)return "正在计算剩余时间…";const seconds=Math.ceil(remaining/speed);if(seconds<60)return "预计剩余 "+seconds+" 秒";const minutes=Math.ceil(seconds/60);return "预计剩余 "+minutes+" 分钟"}
 async function refreshUpdateProgress(){
  try{updateProgress.value=await Service.GetUpdateProgress()}catch(e){console.error("读取更新进度失败",e)}
 }
 async function installUpdate(){
  if(updateInstalling.value||!updateInfo.value?.updateAvailable)return;
- updateInstalling.value=true;updateError.value="";updateProgress.value={stage:"preparing",percentage:0,downloaded:0,total:updateInfo.value.assetSize||0};
+ updateInstalling.value=true;updateError.value="";updateProgress.value={stage:"preparing",percentage:0,downloaded:0,total:updateInfo.value.assetSize||0,speed:0};
  await refreshUpdateProgress();
  if(updatePollHandle)clearInterval(updatePollHandle);
  updatePollHandle=setInterval(()=>void refreshUpdateProgress(),300);
@@ -181,7 +183,7 @@ async function copyPath(path:string){try{await navigator.clipboard.writeText(pat
 <div v-if="updateInstalling" class="update-progress">
 <div class="progress-top"><strong>{{updateStageLabel(updateProgress.stage)}}</strong><span>{{updateProgress.total?formatBytes(updateProgress.downloaded)+" / "+formatBytes(updateProgress.total):"请稍候…"}}</span></div>
 <div class="progress-track"><div class="progress-complete" :style="{width:Math.min(100,Math.max(0,updateProgress.percentage))+'%'}"></div></div>
-<div class="evidence-note">{{Math.round(updateProgress.percentage)}}% · 下载完成后会自动校验、替换程序并重新启动。</div>
+<div class="evidence-note">{{Math.round(updateProgress.percentage)}}% · {{updateProgress.stage==="downloading"?formatDownloadSpeed(updateProgress.speed)+" · "+updateRemainingLabel():"下载完成后会自动校验、替换程序并重新启动。"}}</div>
 </div>
 </div>
 <div v-else-if="updateInfo&&updateInfo.hasRelease" class="save-message">{{updateInfo.currentNewer?"当前版本高于 GitHub 最新正式版本":"当前已是最新正式版本"}}（{{updateInfo.latestVersion}}）。</div>
