@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {computed,onMounted,onUnmounted,ref,watch} from "vue";
 import {Service} from "../bindings/github.com/dongguo4812/ACE-Manager/internal/app";
-type PageKey="overview"|"instances"|"monitor"|"optimizer"|"settings";
+type PageKey="overview"|"instances"|"monitor"|"optimizer"|"guard"|"settings";
 type ACEInstance={path:string;version:string;sha256:string;signature:string;signatureStatus:string;signer:string;signatureDetail:string;change?:string;previousSha256?:string;manuallyVerified:boolean;verifiedAt?:string};
 type ScanStatus={id:string;state:string;currentPath:string;scannedDirectories:number;foundCandidates:number;instances:ACEInstance[];issues:{path:string;error:string;category:string}[];error:string};
 type ProcessEvent={type:string;processName:string;processId:number;parentProcessId:number;parentProcessName:string;parentExecutablePath:string;executablePath:string;timestamp:string;detail?:string};
@@ -9,14 +9,19 @@ type MonitorStatus={state:string;startedAt:string;events:ProcessEvent[];activePr
 type ACEProcessPriority={processName:string;processId:number;priorityClass:number;priorityManaged:boolean;error:string};
 type UpdateInfo={currentVersion:string;hasRelease:boolean;latestVersion:string;releaseName:string;releaseNotes:string;releaseUrl:string;publishedAt:string;updateAvailable:boolean;currentNewer:boolean;packageType:string;assetName:string;assetSize:number};
 type UpdateProgress={stage:string;percentage:number;downloaded:number;total:number};
+type GuardProcess={pid:number;parentPid:number;name:string;path:string;creationTime:number};
+type GuardRule={name:string;path:string;parentName:string;parentPath:string;addedAt:string};
+type GuardRecord={timestamp:string;name:string;pid:number;parentPid:number;parentName:string;path:string;result:string;detail:string};
+type GuardStatus={enabled:boolean;watching:boolean;rules:GuardRule[];history:GuardRecord[];error?:string};
+const guardProcesses=ref<GuardProcess[]>([]),selectedGuardPids=ref<number[]>([]),guardStatus=ref<GuardStatus>({enabled:false,watching:false,rules:[],history:[]}),guardScanning=ref(false),guardBusy=ref(false),guardError=ref(""),guardMessage=ref("");
 const activePage=ref<PageKey>("overview"),retentionDays=ref(30),logDirectory=ref(""),autoStartMonitor=ref(false),launchAtLogin=ref(false),minimizeToTray=ref(false),generalSettingsLoaded=ref(false),saving=ref(false),settingsMessage=ref(""),settingsError=ref(false),customRoot=ref(""),scanRoots=ref<string[]>([]),scanStatus=ref<ScanStatus|null>(null),scanError=ref("");
 const priorityMeasurements=ref<ACEProcessPriority[]>([]),priorityError=ref(""),priorityLoading=ref(false),priorityBusyPid=ref(0),priorityMessage=ref("");
 const currentAppVersion=ref(""),updateInfo=ref<UpdateInfo|null>(null),updateChecking=ref(false),updateInstalling=ref(false),updateError=ref(""),updateCheckedAt=ref(""),updateProgress=ref<UpdateProgress>({stage:"idle",percentage:0,downloaded:0,total:0});let updatePollHandle:ReturnType<typeof setInterval>|undefined;const scanning=computed(()=>scanStatus.value?.state==="running");const monitorStatus=ref<MonitorStatus>({state:"stopped",startedAt:"",events:[],activeProcesses:[],error:""});let pollHandle:ReturnType<typeof setInterval>|undefined;let monitorPollHandle:ReturnType<typeof setInterval>|undefined;
-const pageTitle=computed(()=>({overview:"运行概览",instances:"ACE 实例",monitor:"进程监控",optimizer:"进程优化",settings:"设置"}[activePage.value]));
+const pageTitle=computed(()=>({overview:"运行概览",instances:"ACE 实例",monitor:"进程监控",optimizer:"进程优化",guard:"进程启动限制",settings:"设置"}[activePage.value]));
 const monitorButtonLabel=computed(()=>monitorStatus.value.state==="running"?"停止监控":"启动监控");
 const monitorButtonDisabled=computed(()=>monitorStatus.value.state==="starting"||monitorStatus.value.state==="stopping");
-const navItems:{key:PageKey;label:string;icon:string;hint?:string}[]=[{key:"overview",label:"概览",icon:"◫"},{key:"instances",label:"ACE 实例",icon:"▣"},{key:"monitor",label:"进程监控",icon:"⌁"},{key:"optimizer",label:"进程优化",icon:"◈"},{key:"settings",label:"设置",icon:"⚙"}];
-onMounted(async()=>{try{currentAppVersion.value=await Service.GetAppVersion();const s=await Service.GetLogSettings();retentionDays.value=s.retentionDays;logDirectory.value=s.logDirectory;autoStartMonitor.value=s.autoStartMonitor;launchAtLogin.value=s.launchAtLogin;minimizeToTray.value=s.minimizeToTray;generalSettingsLoaded.value=true;if(autoStartMonitor.value)await startMonitor()}catch(e){generalSettingsLoaded.value=true;console.error("加载应用设置失败",e)}});
+const navItems:{key:PageKey;label:string;icon:string;hint?:string}[]=[{key:"overview",label:"概览",icon:"◫"},{key:"instances",label:"ACE 实例",icon:"▣"},{key:"monitor",label:"进程监控",icon:"⌁"},{key:"optimizer",label:"进程优化",icon:"◈"},{key:"guard",label:"进程启动限制",icon:"⊘"},{key:"settings",label:"设置",icon:"⚙"}];
+onMounted(async()=>{try{currentAppVersion.value=await Service.GetAppVersion();const s=await Service.GetLogSettings();retentionDays.value=s.retentionDays;logDirectory.value=s.logDirectory;autoStartMonitor.value=s.autoStartMonitor;launchAtLogin.value=s.launchAtLogin;minimizeToTray.value=s.minimizeToTray;generalSettingsLoaded.value=true;if(autoStartMonitor.value)await startMonitor();await refreshGuardStatus()}catch(e){generalSettingsLoaded.value=true;console.error("加载应用设置失败",e)}});
 onUnmounted(()=>{if(pollHandle)clearInterval(pollHandle);if(monitorPollHandle)clearInterval(monitorPollHandle);if(updatePollHandle)clearInterval(updatePollHandle)});
 watch(activePage,page=>{if(page==="optimizer"&&monitorStatus.value.state==="running")void refreshPriorities()});
 function addScanRoot(){const v=customRoot.value.trim();if(v&&!scanRoots.value.some(x=>x.toLowerCase()===v.toLowerCase()))scanRoots.value.push(v);customRoot.value=""}
@@ -78,6 +83,12 @@ async function refreshPriorities(){
  catch(e){priorityError.value=String(e);priorityMeasurements.value=[]}
  finally{priorityLoading.value=false}
 }
+async function refreshGuardStatus(){try{guardStatus.value=await Service.GetProcessGuardStatus()}catch(e){guardError.value=String(e)}}
+async function scanGuardProcesses(){guardScanning.value=true;guardError.value="";guardMessage.value="";selectedGuardPids.value=[];try{guardProcesses.value=await Service.ScanGuardProcesses();guardMessage.value="扫描完成，共发现 "+guardProcesses.value.length+" 个进程。"}catch(e){guardError.value=String(e)}finally{guardScanning.value=false}}
+function toggleGuardSelection(pid:number){selectedGuardPids.value=selectedGuardPids.value.includes(pid)?selectedGuardPids.value.filter(x=>x!==pid):[...selectedGuardPids.value,pid]}
+async function addGuardRules(){if(!selectedGuardPids.value.length)return;guardBusy.value=true;guardError.value="";try{await Service.AddProcessGuardRules(selectedGuardPids.value);selectedGuardPids.value=[];await refreshGuardStatus();guardMessage.value="已加入拦截列表，并自动更新 WMI 订阅。"}catch(e){guardError.value=String(e)}finally{guardBusy.value=false}}
+async function removeGuardRule(path:string){guardBusy.value=true;guardError.value="";try{await Service.RemoveProcessGuardRule(path);await refreshGuardStatus()}catch(e){guardError.value=String(e)}finally{guardBusy.value=false}}
+async function setGuardEnabled(enabled:boolean){guardBusy.value=true;guardError.value="";try{await Service.SetProcessGuardEnabled(enabled);await refreshGuardStatus()}catch(e){guardError.value=String(e);await refreshGuardStatus()}finally{guardBusy.value=false}}
 async function checkForUpdates(){
  updateChecking.value=true;updateError.value="";updateInfo.value=null;
  try{const result=await Service.CheckForUpdates();updateInfo.value=result;currentAppVersion.value=result.currentVersion;updateCheckedAt.value=new Date().toLocaleString()}
