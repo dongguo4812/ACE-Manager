@@ -42,6 +42,7 @@ type response struct {
 	Events []processwatch.Event `json:"events,omitempty"`
 	Priority *priority.PriorityState `json:"priority,omitempty"`
 	GuardEvents []processguard.Process `json:"guardEvents,omitempty"`
+	GuardDiagnostics []string `json:"guardDiagnostics,omitempty"`
 	GuardError string `json:"guardError,omitempty"`
 }
 
@@ -207,6 +208,7 @@ func serveHelper(conn net.Conn) error {
 	var monitor *processwatch.Monitor
 	var guardCancel context.CancelFunc
 	guardEvents := make(chan processguard.Process, 2048)
+	guardDiagnostics := make(chan string, 256)
 	var guardErrMu sync.Mutex
 	guardErr := ""
 
@@ -346,19 +348,31 @@ func serveHelper(conn net.Conn) error {
 			guardErrMu.Lock()
 			guardErr = ""
 			guardErrMu.Unlock()
+			select { case guardDiagnostics <- fmt.Sprintf("管理员辅助进程已接受 WMI 监听请求；规则数=%d", len(req.Rules)): default: }
 			go func(rules []processguard.Rule) {
-				err := processguard.Watch(guardCtx, rules, func(p processguard.Process) {
-					select { case guardEvents <- p: default: }
+				err := processguard.WatchWithStatus(guardCtx, rules, func(message string) {
+					select { case guardDiagnostics <- message: default: }
+				}, func(p processguard.Process) {
+					// Never silently discard a process-start event: wait for the next poll,
+					// unless the watcher is being stopped.
+					select {
+					case guardEvents <- p:
+					case <-guardCtx.Done():
+					}
 				})
 				if err != nil && guardCtx.Err() == nil {
 					guardErrMu.Lock()
 					guardErr = err.Error()
 					guardErrMu.Unlock()
+					select { case guardDiagnostics <- "WMI 监听已退出：" + err.Error(): default: }
 				}
 			}(append([]processguard.Rule(nil), req.Rules...))
 		case "guard_poll":
 			for len(guardEvents) > 0 && len(res.GuardEvents) < 256 {
 				res.GuardEvents = append(res.GuardEvents, <-guardEvents)
+			}
+			for len(guardDiagnostics) > 0 && len(res.GuardDiagnostics) < 128 {
+				res.GuardDiagnostics = append(res.GuardDiagnostics, <-guardDiagnostics)
 			}
 			guardErrMu.Lock()
 			res.GuardError = guardErr
@@ -643,7 +657,7 @@ func invokeWithoutRetry(req request) error {
 
 // StartProcessGuardMonitor creates the filtered WMI subscription inside the
 // elevated helper and forwards only matching process-start events.
-func StartProcessGuardMonitor(ctx context.Context, rules []processguard.Rule, onProcess func(processguard.Process), onError func(error)) (func(), error) {
+func StartProcessGuardMonitor(ctx context.Context, rules []processguard.Rule, onProcess func(processguard.Process), onDiagnostic func(string), onError func(error)) (func(), error) {
 	res, err := invoke(request{Command: "guard_start", Rules: rules})
 	if err != nil {
 		return nil, fmt.Errorf("启动管理员进程拦截 WMI 监听失败: %w", err)
@@ -668,7 +682,13 @@ func StartProcessGuardMonitor(ctx context.Context, rules []processguard.Rule, on
 					if onError != nil && pollCtx.Err() == nil { onError(pollErr) }
 					return
 				}
+				for _, message := range res.GuardDiagnostics {
+					if onDiagnostic != nil { onDiagnostic(message) }
+				}
 				for _, p := range res.GuardEvents {
+					if onDiagnostic != nil {
+						onDiagnostic(fmt.Sprintf("主程序收到 WMI 事件：%s PID=%d ParentPID=%d Path=%s CreationTime=%d", p.Name, p.PID, p.ParentPID, p.Path, p.CreationTime))
+					}
 					if onProcess != nil { onProcess(p) }
 				}
 				if res.GuardError != "" {
