@@ -29,30 +29,62 @@ func (s *Service) GetProcessGuardStatus() processguard.Status {
 
 // AddProcessGuardRules 将用户选中的 PID 转换为带完整路径及父进程约束的规则，并立即更新 WMI 订阅。
 func (s *Service) AddProcessGuardRules(selected []processguard.Process) error {
-	if len(selected)==0 { return fmt.Errorf("请先选择要加入拦截列表的进程") }
-	processes,err:=processguard.Scan();if err!=nil{return err}
-	byPID:=make(map[uint32]processguard.Process,len(processes))
-	for _,p:=range processes { byPID[p.PID]=p }
-	s.guardMu.Lock()
-	nextRules:=append([]processguard.Rule(nil),s.guardStatus.Rules...)
-	for _,snapshot:=range selected {
-		p,ok:=byPID[snapshot.PID]
-		if !ok { s.guardMu.Unlock();return fmt.Errorf("PID %d 已不存在，请重新扫描",snapshot.PID) }
-		if p.CreationTime==0 || p.CreationTime!=snapshot.CreationTime || !strings.EqualFold(filepath.Clean(p.Path),filepath.Clean(snapshot.Path)) {
-			s.guardMu.Unlock();return fmt.Errorf("PID %d 的进程身份已变化，请重新扫描后再添加",snapshot.PID)
-		}
-		parent:=byPID[p.ParentPID]
-		rule,ruleErr:=processguard.NormalizeRule(p,parent)
-		if ruleErr!=nil { s.guardMu.Unlock();return ruleErr }
-		duplicate:=false
-		for _,existing:=range nextRules { if strings.EqualFold(filepath.Clean(existing.Path),filepath.Clean(rule.Path)) { duplicate=true;break } }
-		if !duplicate { nextRules=append(nextRules,rule) }
+	if len(selected) == 0 {
+		return fmt.Errorf("请先选择要加入拦截列表的进程")
 	}
-	previous:=s.guardStatus.Rules
-	s.guardStatus.Rules=nextRules
-	if err=s.persistProcessGuardLocked();err!=nil { s.guardStatus.Rules=previous;s.guardMu.Unlock();return err }
-	if s.guardStatus.Enabled { s.restartProcessGuardLocked() }
-	s.guardMu.Unlock()
+
+	// Validate each selected PID directly. A second full process scan can
+	// return a different snapshot while processes are starting/exiting and
+	// should not be used as the identity check for a user-selected row.
+	verified := make([]processguard.Process, 0, len(selected))
+	for _, snapshot := range selected {
+		current, err := processguard.VerifyProcessIdentity(snapshot)
+		if err != nil {
+			return err
+		}
+		verified = append(verified, current)
+	}
+
+	// Parent details are descriptive constraints only. Resolve them on a
+	// best-effort basis; failure to enumerate unrelated processes must not
+	// invalidate the selected process identity.
+	parents := make(map[uint32]processguard.Process)
+	if processes, err := processguard.Scan(); err == nil {
+		for _, p := range processes {
+			parents[p.PID] = p
+		}
+	}
+
+	s.guardMu.Lock()
+	defer s.guardMu.Unlock()
+	nextRules := append([]processguard.Rule(nil), s.guardStatus.Rules...)
+	for _, p := range verified {
+		parent := parents[p.ParentPID]
+		rule, err := processguard.NormalizeRule(p, parent)
+		if err != nil {
+			return err
+		}
+		duplicate := false
+		for _, existing := range nextRules {
+			if strings.EqualFold(filepath.Clean(existing.Path), filepath.Clean(rule.Path)) {
+				duplicate = true
+				break
+			}
+		}
+		if !duplicate {
+			nextRules = append(nextRules, rule)
+		}
+	}
+
+	previous := s.guardStatus.Rules
+	s.guardStatus.Rules = nextRules
+	if err := s.persistProcessGuardLocked(); err != nil {
+		s.guardStatus.Rules = previous
+		return err
+	}
+	if s.guardStatus.Enabled {
+		s.restartProcessGuardLocked()
+	}
 	return nil
 }
 
