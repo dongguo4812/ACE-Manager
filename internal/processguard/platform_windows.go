@@ -36,12 +36,13 @@ func Scan() ([]Process,error) {
 	if h==^uintptr(0) { return nil,fmt.Errorf("创建进程快照失败: %w",e) }
 	defer pgClose.Call(h)
 	items:=map[uint32]Process{}
+	pathBuffer:=make([]uint16,32768)
 	ent:=entry32{Size:uint32(unsafe.Sizeof(entry32{}))}
 	ok,_,e:=pgProcessFirst.Call(h,uintptr(unsafe.Pointer(&ent)))
 	if ok==0 { return nil,fmt.Errorf("读取进程快照失败: %w",e) }
 	for {
 		name:=syscall.UTF16ToString(ent.Exe[:])
-		path,created:=processDetails(ent.PID)
+		path,created:=processDetailsWithBuffer(ent.PID,pathBuffer)
 		items[ent.PID]=Process{PID:ent.PID,ParentPID:ent.Parent,Name:name,Path:path,CreationTime:created}
 		ent.Size=uint32(unsafe.Sizeof(entry32{}))
 		ok,_,_=pgProcessNext.Call(h,uintptr(unsafe.Pointer(&ent)))
@@ -53,12 +54,15 @@ func Scan() ([]Process,error) {
 }
 
 func processDetails(pid uint32) (string,uint64) {
-	if pid==0 { return "",0 }
+	return processDetailsWithBuffer(pid,make([]uint16,32768))
+}
+
+func processDetailsWithBuffer(pid uint32,buf []uint16) (string,uint64) {
+	if pid==0 || len(buf)==0 { return "",0 }
 	h,_,_:=pgOpenProcess.Call(0x1000,0,uintptr(pid))
 	if h==0 { return "",0 }
 	defer pgClose.Call(h)
 	var path string
-	buf:=make([]uint16,32768)
 	n:=uint32(len(buf))
 	if ok,_,_:=pgQueryImage.Call(h,0,uintptr(unsafe.Pointer(&buf[0])),uintptr(unsafe.Pointer(&n))); ok!=0 {
 		path=syscall.UTF16ToString(buf[:n])
