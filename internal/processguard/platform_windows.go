@@ -25,6 +25,7 @@ var (
 	pgProcessNext=pgKernel32.NewProc("Process32NextW")
 	pgOpenProcess=pgKernel32.NewProc("OpenProcess")
 	pgQueryImage=pgKernel32.NewProc("QueryFullProcessImageNameW")
+	pgGetProcessTimes=pgKernel32.NewProc("GetProcessTimes")
 	pgClose=pgKernel32.NewProc("CloseHandle")
 )
 
@@ -40,7 +41,8 @@ func Scan() ([]Process,error) {
 	if ok==0 { return nil,fmt.Errorf("读取进程快照失败: %w",e) }
 	for {
 		name:=syscall.UTF16ToString(ent.Exe[:])
-		items[ent.PID]=Process{PID:ent.PID,ParentPID:ent.Parent,Name:name,Path:imagePath(ent.PID),CreationTime:creationTime(ent.PID)}
+		path,created:=processDetails(ent.PID)
+		items[ent.PID]=Process{PID:ent.PID,ParentPID:ent.Parent,Name:name,Path:path,CreationTime:created}
 		ent.Size=uint32(unsafe.Sizeof(entry32{}))
 		ok,_,_=pgProcessNext.Call(h,uintptr(unsafe.Pointer(&ent)))
 		if ok==0 { break }
@@ -50,7 +52,29 @@ func Scan() ([]Process,error) {
 	return out,nil
 }
 
-func creationTime(pid uint32) uint64 { h,_,_:=pgOpenProcess.Call(0x1000,0,uintptr(pid)); if h==0{return 0}; defer pgClose.Call(h); var created,exited,kernel,user syscall.Filetime; ok,_,_:=pgKernel32.NewProc("GetProcessTimes").Call(h,uintptr(unsafe.Pointer(&created)),uintptr(unsafe.Pointer(&exited)),uintptr(unsafe.Pointer(&kernel)),uintptr(unsafe.Pointer(&user))); if ok==0{return 0}; return uint64(created.HighDateTime)<<32|uint64(created.LowDateTime) }
+func processDetails(pid uint32) (string,uint64) {
+	if pid==0 { return "",0 }
+	h,_,_:=pgOpenProcess.Call(0x1000,0,uintptr(pid))
+	if h==0 { return "",0 }
+	defer pgClose.Call(h)
+	var path string
+	buf:=make([]uint16,32768)
+	n:=uint32(len(buf))
+	if ok,_,_:=pgQueryImage.Call(h,0,uintptr(unsafe.Pointer(&buf[0])),uintptr(unsafe.Pointer(&n))); ok!=0 {
+		path=syscall.UTF16ToString(buf[:n])
+	}
+	var created,exited,kernel,user syscall.Filetime
+	var creation uint64
+	if ok,_,_:=pgGetProcessTimes.Call(h,uintptr(unsafe.Pointer(&created)),uintptr(unsafe.Pointer(&exited)),uintptr(unsafe.Pointer(&kernel)),uintptr(unsafe.Pointer(&user))); ok!=0 {
+		creation=uint64(created.HighDateTime)<<32|uint64(created.LowDateTime)
+	}
+	return path,creation
+}
+
+func creationTime(pid uint32) uint64 {
+	_,created:=processDetails(pid)
+	return created
+}
 
 func imagePath(pid uint32) string {
 	h,_,_:=pgOpenProcess.Call(0x1000,0,uintptr(pid)); if h==0{return ""}
