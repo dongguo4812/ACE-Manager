@@ -11,6 +11,7 @@ import (
 
 	"github.com/dongguo4812/ACE-Manager/internal/logging"
 	"github.com/dongguo4812/ACE-Manager/internal/processwatch"
+	"github.com/dongguo4812/ACE-Manager/internal/processguard"
 	"github.com/dongguo4812/ACE-Manager/internal/updater"
 	"github.com/dongguo4812/ACE-Manager/internal/ace"
 )
@@ -90,6 +91,10 @@ type Service struct {
 	processMonitor func() `json:"-"`
 	minimizeToTrayChanged func(bool) `json:"-"`
 	monitorStatus ProcessMonitorStatus
+	guardMu sync.Mutex
+	guard *processguard.Guard
+	guardStatus processguard.Status
+	guardRulesPath string
 }
 
 func New(logger *logging.Logger, appDir, version string) (*Service, error) {
@@ -141,6 +146,9 @@ func New(logger *logging.Logger, appDir, version string) (*Service, error) {
 		instanceStorePath: filepath.Join(appDir, "ace-instances.json"),
 		priorityRestorePath: filepath.Join(appDir, "priority-restore.json"),
 		priorityPolicyPath: filepath.Join(appDir, "priority-policies.json"),
+		guardRulesPath: filepath.Join(appDir, "process-guard.json"),
+		guard: &processguard.Guard{},
+		guardStatus: processguard.Status{Rules: []processguard.Rule{}, History: []processguard.Record{}},
 		priorityRestore: map[uint32]priorityRestoreRecord{},
 		priorityPolicies: map[string]priorityPolicyRecord{},
 		scans: map[string]*scanTask{},
