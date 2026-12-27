@@ -249,6 +249,37 @@ func processImageName(value pgUnicodeString, base, end uintptr) string {
 	return syscall.UTF16ToString(units)
 }
 
+// VerifyProcessIdentity reopens the selected PID and verifies its creation
+// time and full image path without depending on a second global process scan.
+func VerifyProcessIdentity(snapshot Process) (Process, error) {
+	if snapshot.PID == 0 {
+		return Process{}, fmt.Errorf("无效 PID")
+	}
+	if snapshot.CreationTime == 0 {
+		return Process{}, fmt.Errorf("PID %d 缺少进程创建时间，请重新扫描", snapshot.PID)
+	}
+	if strings.TrimSpace(snapshot.Path) == "" {
+		return Process{}, fmt.Errorf("PID %d 缺少完整映像路径，请重新扫描", snapshot.PID)
+	}
+	path, created := processDetails(snapshot.PID)
+	if path == "" || created == 0 {
+		return Process{}, fmt.Errorf("无法重新读取 PID %d 的进程身份；进程可能已退出或权限不足", snapshot.PID)
+	}
+	if created != snapshot.CreationTime {
+		return Process{}, fmt.Errorf("PID %d 对应的进程已退出并被新进程复用，请重新扫描（创建时间不一致）", snapshot.PID)
+	}
+	if !strings.EqualFold(filepath.Clean(path), filepath.Clean(snapshot.Path)) {
+		return Process{}, fmt.Errorf("PID %d 的映像路径已变化，请重新扫描（当前：%s）", snapshot.PID, path)
+	}
+	return Process{
+		PID: snapshot.PID,
+		ParentPID: snapshot.ParentPID,
+		Name: filepath.Base(path),
+		Path: path,
+		CreationTime: created,
+	}, nil
+}
+
 func processDetails(pid uint32) (string, uint64) {
 	return processDetailsWithBuffer(pid, make([]uint16, 32768))
 }
