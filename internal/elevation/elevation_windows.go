@@ -31,6 +31,7 @@ type request struct {
 	PID              uint32 `json:"pid,omitempty"`
 	CreationTime     uint64 `json:"creationTime,omitempty"`
 	PriorityClass    uint32 `json:"priorityClass,omitempty"`
+	Path             string `json:"path,omitempty"`
 }
 
 type response struct {
@@ -311,6 +312,20 @@ func serveHelper(conn net.Conn) error {
 				monitor.Stop()
 				monitor = nil
 			}
+		case "process_terminate":
+			if err := enableDebugPrivilege(); err != nil { res.OK=false; res.Error=err.Error(); break }
+			if req.PID==0 || req.CreationTime==0 || strings.TrimSpace(req.Path)=="" { res.OK=false; res.Error="目标进程身份参数无效"; break }
+			state, readErr := priority.ReadPriority(req.PID)
+			if readErr!=nil { res.OK=false; res.Error=readErr.Error(); break }
+			if state.CreationTime100ns!=req.CreationTime || !strings.EqualFold(filepath.Clean(state.ExecutablePath),filepath.Clean(req.Path)) { res.OK=false; res.Error="目标进程身份或映像路径已变化，拒绝结束"; break }
+			base:=strings.ToLower(filepath.Base(state.ExecutablePath))
+			protected:=map[string]bool{"sguard64.exe":true,"sguardsvc64.exe":true,"leagueclient.exe":true,"leagueclientux.exe":true,"league of legends.exe":true,"riotclientservices.exe":true,"riotclientux.exe":true,"tfttencentclient.exe":true,"tfttencentclient-win64-shipping.exe":true}
+			if protected[base] { res.OK=false; res.Error="目标属于 LOL/TFT/ACE 核心进程，拒绝结束"; break }
+			h,_,openErr:=kernel32.NewProc("OpenProcess").Call(0x0001|0x1000,0,uintptr(req.PID))
+			if h==0 { res.OK=false; res.Error=fmt.Sprintf("打开目标进程失败: %v",openErr); break }
+			terminated,_,termErr:=kernel32.NewProc("TerminateProcess").Call(h,1)
+			procCloseHandle.Call(h)
+			if terminated==0 { res.OK=false; res.Error=fmt.Sprintf("结束目标进程失败: %v",termErr) }
 		case "priority_read":
 			if req.PID == 0 {
 				res.OK = false
@@ -639,3 +654,12 @@ func Close() {
 	shared.mu.Unlock()
 }
 
+
+
+// TerminateProcess 使用已连接或按需授权的管理员辅助进程结束目标；helper 会再次核验 PID、创建时间、完整路径和核心进程保护名单。
+func TerminateProcess(pid uint32, creationTime uint64, path string) error {
+	res, err := invoke(request{Command:"process_terminate", PID:pid, CreationTime:creationTime, Path:path})
+	if err != nil { return err }
+	if !res.OK { return errors.New(res.Error) }
+	return nil
+}
