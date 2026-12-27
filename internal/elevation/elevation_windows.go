@@ -21,6 +21,7 @@ import (
 	"unsafe"
 
 	"github.com/dongguo4812/ACE-Manager/internal/priority"
+	"github.com/dongguo4812/ACE-Manager/internal/processguard"
 	"github.com/dongguo4812/ACE-Manager/internal/processwatch"
 )
 
@@ -32,6 +33,7 @@ type request struct {
 	CreationTime     uint64 `json:"creationTime,omitempty"`
 	PriorityClass    uint32 `json:"priorityClass,omitempty"`
 	Path             string `json:"path,omitempty"`
+	Rules            []processguard.Rule `json:"rules,omitempty"`
 }
 
 type response struct {
@@ -39,6 +41,8 @@ type response struct {
 	Error  string               `json:"error,omitempty"`
 	Events []processwatch.Event `json:"events,omitempty"`
 	Priority *priority.PriorityState `json:"priority,omitempty"`
+	GuardEvents []processguard.Process `json:"guardEvents,omitempty"`
+	GuardError string `json:"guardError,omitempty"`
 }
 
 type connection struct {
@@ -201,6 +205,10 @@ func serveHelper(conn net.Conn) error {
 	encoder := json.NewEncoder(conn)
 	events := make(chan processwatch.Event, 2048)
 	var monitor *processwatch.Monitor
+	var guardCancel context.CancelFunc
+	guardEvents := make(chan processguard.Process, 2048)
+	var guardErrMu sync.Mutex
+	guardErr := ""
 
 	for {
 		var req request
@@ -312,6 +320,45 @@ func serveHelper(conn net.Conn) error {
 				monitor.Stop()
 				monitor = nil
 			}
+		case "guard_start":
+			if guardCancel != nil {
+				res.OK = false
+				res.Error = "进程启动限制 WMI 监听已经启动"
+				break
+			}
+			if len(req.Rules) == 0 {
+				res.OK = false
+				res.Error = "进程启动限制拦截列表为空"
+				break
+			}
+			guardCtx, cancel := context.WithCancel(context.Background())
+			guardCancel = cancel
+			guardErrMu.Lock()
+			guardErr = ""
+			guardErrMu.Unlock()
+			go func(rules []processguard.Rule) {
+				err := processguard.Watch(guardCtx, rules, func(p processguard.Process) {
+					select { case guardEvents <- p: default: }
+				})
+				if err != nil && guardCtx.Err() == nil {
+					guardErrMu.Lock()
+					guardErr = err.Error()
+					guardErrMu.Unlock()
+				}
+			}(append([]processguard.Rule(nil), req.Rules...))
+		case "guard_poll":
+			for len(guardEvents) > 0 && len(res.GuardEvents) < 256 {
+				res.GuardEvents = append(res.GuardEvents, <-guardEvents)
+			}
+			guardErrMu.Lock()
+			res.GuardError = guardErr
+			guardErr = ""
+			guardErrMu.Unlock()
+		case "guard_stop":
+			if guardCancel != nil {
+				guardCancel()
+				guardCancel = nil
+			}
 		case "process_terminate":
 			if err := enableDebugPrivilege(); err != nil { res.OK=false; res.Error=err.Error(); break }
 			if req.PID==0 || req.CreationTime==0 || strings.TrimSpace(req.Path)=="" { res.OK=false; res.Error="目标进程身份参数无效"; break }
@@ -375,6 +422,7 @@ func serveHelper(conn net.Conn) error {
 			if monitor != nil {
 				monitor.Stop()
 			}
+			if guardCancel != nil { guardCancel() }
 			_ = encoder.Encode(res)
 			return nil
 		default:
@@ -569,6 +617,63 @@ func invokeWithoutRetry(req request) error {
 	}
 	_, err := c.call(req)
 	return err
+}
+
+
+// StartProcessGuardMonitor creates the filtered WMI subscription inside the
+// elevated helper and forwards only matching process-start events.
+func StartProcessGuardMonitor(ctx context.Context, rules []processguard.Rule, onProcess func(processguard.Process), onError func(error)) (func(), error) {
+	res, err := invoke(request{Command: "guard_start", Rules: rules})
+	if err != nil {
+		return nil, fmt.Errorf("启动管理员进程拦截 WMI 监听失败: %w", err)
+	}
+	if !res.OK {
+		return nil, fmt.Errorf("启动管理员进程拦截 WMI 监听失败: %s", res.Error)
+	}
+	pollCtx, cancelPoll := context.WithCancel(ctx)
+	done := make(chan struct{})
+	var stopOnce sync.Once
+	go func() {
+		defer close(done)
+		ticker := time.NewTicker(250 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-pollCtx.Done():
+				return
+			case <-ticker.C:
+				res, pollErr := pollGuardHelper()
+				if pollErr != nil {
+					if onError != nil && pollCtx.Err() == nil { onError(pollErr) }
+					return
+				}
+				for _, p := range res.GuardEvents {
+					if onProcess != nil { onProcess(p) }
+				}
+				if res.GuardError != "" {
+					if onError != nil { onError(errors.New(res.GuardError)) }
+					return
+				}
+			}
+		}
+	}()
+	return func() {
+		stopOnce.Do(func() {
+			cancelPoll()
+			<-done
+			_ = invokeWithoutRetry(request{Command: "guard_stop"})
+		})
+	}, nil
+}
+
+func pollGuardHelper() (response, error) {
+	shared.mu.Lock()
+	c := shared.c
+	shared.mu.Unlock()
+	if c == nil { return response{}, fmt.Errorf("管理员辅助进程未连接") }
+	res, err := c.call(request{Command: "guard_poll"})
+	if err == nil && !res.OK { err = errors.New(res.Error) }
+	return res, err
 }
 
 // ReadPriority 通过管理员辅助进程读取目标进程身份和优先级。
