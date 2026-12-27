@@ -46,3 +46,30 @@ func TestMatchDoesNotDependOnRuntimePIDsOrCreationTimes(t *testing.T) {
 		t.Fatal("same executable image must match after PID, parent PID, and creation-time changes")
 	}
 }
+
+
+func TestGuardStopWaitsForWatcherBeforeRestart(t *testing.T) {
+	guard := &Guard{}
+	started := make(chan struct{})
+	stopped := make(chan struct{})
+	watcher := func(ctx context.Context, _ []Rule, _ func(Process)) error {
+		close(started)
+		<-ctx.Done()
+		close(stopped)
+		return nil
+	}
+	if err := guard.Start(context.Background(), []Rule{{Name: "target.exe", Path: `C:\\target.exe`}}, watcher, nil); err != nil {
+		t.Fatal(err)
+	}
+	<-started
+	guard.Stop()
+	select {
+	case <-stopped:
+	default:
+		t.Fatal("Stop returned before the watcher exited")
+	}
+	if err := guard.Start(context.Background(), []Rule{{Name: "target.exe", Path: `C:\\target.exe`}}, func(context.Context, []Rule, func(Process)) error { return nil }, nil); err != nil {
+		t.Fatalf("restart after Stop should succeed: %v", err)
+	}
+	guard.Stop()
+}
