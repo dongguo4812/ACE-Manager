@@ -68,7 +68,7 @@ func (s *Service) RemoveProcessGuardRule(path string) error {
 	enabled:=s.guardStatus.Enabled
 	if enabled { s.restartProcessGuardLocked() }
 	s.guardMu.Unlock()
-	if !enabled { s.guard.Stop();s.guardMu.Lock();s.guardStatus.Watching=false;s.guardMu.Unlock() }
+	if !enabled { s.guard.Stop();s.guardMu.Lock();s.guardStatus.Watching=false;persistErr:=s.persistProcessGuardLocked();s.guardMu.Unlock();if persistErr!=nil{return persistErr} }
 	return nil
 }
 
