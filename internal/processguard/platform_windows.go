@@ -71,6 +71,7 @@ func Scan() ([]Process, error) {
 	end := base + uintptr(len(buffer))
 	headerSize := unsafe.Sizeof(pgSystemProcessInformation{})
 	out := make([]Process, 0, 256)
+	pathBuffer := make([]uint16, 32768)
 
 	for offset := uintptr(0); ; {
 		if offset > uintptr(len(buffer)) || uintptr(len(buffer))-offset < headerSize {
@@ -83,7 +84,7 @@ func Scan() ([]Process, error) {
 		created := uint64(entry.CreateTime)
 
 		if pid != 0 {
-			path, pathCreated := processDetails(pid)
+			path, pathCreated := processDetailsWithBuffer(pid, pathBuffer)
 			if path != "" {
 				name = filepath.Base(path)
 			}
