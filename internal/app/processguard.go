@@ -77,7 +77,7 @@ func (s *Service) startProcessGuardLocked() {
 	if !s.guardStatus.Enabled||len(s.guardStatus.Rules)==0{return}
 	rules:=append([]processguard.Rule(nil),s.guardStatus.Rules...)
 	err:=s.guard.Start(context.Background(),rules,func(ctx context.Context,rules []processguard.Rule,_ func(processguard.Process))error{
-		return processguard.Watch(ctx,rules,func(p processguard.Process){
+		watchErr:=processguard.Watch(ctx,rules,func(p processguard.Process){
 			parent:=processguard.Process{PID:p.ParentPID}
 			if scanned,e:=processguard.Scan();e==nil{for _,candidate:=range scanned{if candidate.PID==p.ParentPID{parent=candidate;break}}}
 			for _,rule:=range rules{
@@ -101,6 +101,8 @@ func (s *Service) startProcessGuardLocked() {
 				return
 			}
 		})
+		if watchErr!=nil && ctx.Err()==nil { s.guardMu.Lock(); s.guardStatus.Error=watchErr.Error(); s.guardStatus.Watching=false; s.guardMu.Unlock(); s.logger.Error("进程启动限制 WMI 监听异常","error",watchErr) }
+		return watchErr
 	})
 	if err!=nil{s.guardStatus.Error=err.Error();s.logger.Error("启动进程启动限制监听失败","error",err);return}
 	s.guardStatus.Watching=true
