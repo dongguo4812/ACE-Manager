@@ -374,24 +374,15 @@ func Watch(ctx context.Context, rules []Rule, onProcess func(Process)) error {
 		parent := getUint(obj, "ParentProcessID")
 		v.Clear()
 		if pid == 0 || name == "" { continue }
-		// Resolve both process identities inside the elevated helper. The
-		// desktop process may not be able to read a protected parent's image
-		// path, which would otherwise make a valid parent-constrained rule
-		// silently fail to match.
+		// Resolve only the newly started process image. Parent identity is
+		// intentionally irrelevant to rule matching and termination.
 		path := imagePath(pid)
-		parentPath := imagePath(parent)
-		parentName := filepath.Base(parentPath)
-		if parentName == "." {
-			parentName = ""
-		}
 		if onProcess != nil {
 			onProcess(Process{
 				PID: pid,
 				ParentPID: parent,
 				Name: name,
 				Path: path,
-				ParentName: parentName,
-				ParentPath: parentPath,
 				CreationTime: creationTime(pid),
 			})
 		}
