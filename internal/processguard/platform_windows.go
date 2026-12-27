@@ -333,6 +333,11 @@ func imagePath(pid uint32) string {
 }
 
 func Watch(ctx context.Context, rules []Rule, onProcess func(Process)) error {
+	return WatchWithStatus(ctx, rules, nil, onProcess)
+}
+
+// WatchWithStatus reports readiness only after the WMI event subscription is created.
+func WatchWithStatus(ctx context.Context, rules []Rule, onReady func(string), onProcess func(Process)) error {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	if err := ole.CoInitializeEx(0, ole.COINIT_MULTITHREADED); err != nil {
@@ -361,6 +366,11 @@ func Watch(ctx context.Context, rules []Rule, onProcess func(Process)) error {
 	defer sub.Clear()
 	source := sub.ToIDispatch()
 	if source == nil { return fmt.Errorf("WMI 订阅对象无效") }
+	if onReady != nil {
+		names := make([]string, 0, len(rules))
+		for _, rule := range rules { names = append(names, rule.Name) }
+		onReady(fmt.Sprintf("WMI 进程启动订阅已建立；规则进程名：%s", strings.Join(names, ", ")))
+	}
 	for ctx.Err() == nil {
 		v, err := oleutil.CallMethod(source, "NextEvent", 250)
 		if err != nil {
