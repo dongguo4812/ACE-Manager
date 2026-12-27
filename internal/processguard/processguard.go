@@ -70,10 +70,26 @@ func (g *Guard) Start(parent context.Context, rules []Rule, watcher Watcher, onP
 
 func (g *Guard) Stop() {
 	g.mu.Lock()
-	cancel,done:=g.cancel,g.done
-	g.cancel=nil;g.done=nil
+	cancel, done := g.cancel, g.done
 	g.mu.Unlock()
-	if cancel!=nil { cancel(); _ = done }
+
+	if cancel == nil {
+		return
+	}
+	cancel()
+	if done != nil {
+		<-done
+	}
+
+	// Keep the guard marked as running until the watcher has fully exited.
+	// Otherwise an immediate restart can race the elevated helper stop request
+	// and be rejected as an already-running WMI listener.
+	g.mu.Lock()
+	if g.done == done {
+		g.cancel = nil
+		g.done = nil
+	}
+	g.mu.Unlock()
 }
 
 func NormalizeRule(p Process, _ Process) (Rule,error) {
