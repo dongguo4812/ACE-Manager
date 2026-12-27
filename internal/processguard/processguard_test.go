@@ -9,16 +9,14 @@ func TestProtectedCoreProcesses(t *testing.T) {
 	if IsProtected("LolAlCoach.exe") { t.Fatal("ordinary optional client should remain configurable") }
 }
 
-func TestMatchRequiresExactImageAndParent(t *testing.T) {
-	rule:=Rule{Name:"LolAlCoach.exe",Path:`D:\Games\LolAlCoach.exe`,ParentName:"LeagueClient.exe",ParentPath:`D:\Riot\LeagueClient.exe`}
-	p:=Process{Name:"LolAlCoach.exe",Path:`D:\Games\LolAlCoach.exe`}
-	parent:=Process{Name:"LeagueClient.exe",Path:`D:\Riot\LeagueClient.exe`}
-	if !Match(rule,p,parent) { t.Fatal("exact process and parent should match") }
-	p.Path=`C:\Other\LolAlCoach.exe`
-	if Match(rule,p,parent) { t.Fatal("same name with a different image path must not match") }
-	p.Path=rule.Path
-	parent.Path=`C:\Other\LeagueClient.exe`
-	if Match(rule,p,parent) { t.Fatal("different parent image must not match") }
+func TestMatchRequiresExactImagePathOnly(t *testing.T) {
+	rule := Rule{Name: "LolAlCoach.exe", Path: `D:\\Games\\LolAlCoach.exe`, ParentName: "OldParent.exe", ParentPath: `D:\\Old\\Parent.exe`}
+	p := Process{Name: "LolAlCoach.exe", Path: `D:\\Games\\LolAlCoach.exe`}
+	if !Match(rule, p, Process{}) { t.Fatal("matching image path must not require parent information") }
+	parent := Process{Name: "OtherParent.exe", Path: `C:\\Other\\Parent.exe`}
+	if !Match(rule, p, parent) { t.Fatal("parent identity must not affect image-path matching") }
+	p.Path = `C:\\Other\\LolAlCoach.exe`
+	if Match(rule, p, parent) { t.Fatal("same name with a different image path must not match") }
 }
 
 func TestMatchDoesNotDependOnRuntimePIDsOrCreationTimes(t *testing.T) {
@@ -44,7 +42,7 @@ func TestMatchDoesNotDependOnRuntimePIDsOrCreationTimes(t *testing.T) {
 	if !Match(rule, first, firstParent) {
 		t.Fatal("initial process image should match")
 	}
-	if !Match(rule, second, secondParent) {
-		t.Fatal("same executable images must match after PID and creation-time changes")
+	if !Match(rule, second, Process{}) {
+		t.Fatal("same executable image must match after PID, parent PID, and creation-time changes")
 	}
 }
