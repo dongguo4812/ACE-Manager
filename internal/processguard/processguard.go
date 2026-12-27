@@ -76,12 +76,12 @@ func (g *Guard) Stop() {
 	if cancel!=nil { cancel(); _ = done }
 }
 
-func NormalizeRule(p Process, parent Process) (Rule,error) {
+func NormalizeRule(p Process, _ Process) (Rule,error) {
 	name:=strings.TrimSpace(p.Name)
 	path:=strings.TrimSpace(p.Path)
 	if p.PID==0 || p.CreationTime==0 || name=="" || path=="" { return Rule{},fmt.Errorf("进程缺少 PID、创建时间、名称或完整映像路径，不能安全加入拦截列表") }
 	if IsProtected(name) { return Rule{},fmt.Errorf("%s 属于受保护的 LOL/TFT/ACE 核心进程，禁止加入拦截列表",name) }
-	return Rule{Name:name,Path:path,ParentName:parent.Name,ParentPath:parent.Path,AddedAt:time.Now().UTC().Format(time.RFC3339Nano)},nil
+	return Rule{Name:name,Path:path,AddedAt:time.Now().UTC().Format(time.RFC3339Nano)},nil
 }
 
 func IsProtected(name string) bool {
@@ -93,8 +93,7 @@ func IsProtected(name string) bool {
 }
 
 func Match(rule Rule,p Process,parent Process) bool {
-	if !strings.EqualFold(rule.Name,p.Name) || !strings.EqualFold(strings.TrimSpace(rule.Path),strings.TrimSpace(p.Path)) { return false }
-	if rule.ParentPath!="" && !strings.EqualFold(strings.TrimSpace(rule.ParentPath),strings.TrimSpace(parent.Path)) { return false }
-	if rule.ParentName!="" && !strings.EqualFold(rule.ParentName,parent.Name) { return false }
-	return true
+	// A rule identifies only the executable image. Parent identity is descriptive
+	// metadata and must never prevent an exact image-path match.
+	return strings.EqualFold(strings.TrimSpace(rule.Path), strings.TrimSpace(p.Path))
 }
