@@ -160,6 +160,9 @@ func New(logger *logging.Logger, appDir, version string) (*Service, error) {
 	if policyErr := service.restorePersistedPriorityPolicies(); policyErr != nil {
 		logger.Warn("读取持久化进程优先级设置失败", "error", policyErr)
 	}
+	if guardErr := service.loadProcessGuard(); guardErr != nil {
+		logger.Warn("读取进程启动限制配置失败", "error", guardErr)
+	}
 	return service, nil
 }
 
