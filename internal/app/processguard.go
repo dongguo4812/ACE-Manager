@@ -74,37 +74,41 @@ func (s *Service) restartProcessGuardLocked() {
 }
 
 func (s *Service) startProcessGuardLocked() {
-	if !s.guardStatus.Enabled||len(s.guardStatus.Rules)==0{return}
+	if !s.guardStatus.Enabled || len(s.guardStatus.Rules)==0 { return }
 	rules:=append([]processguard.Rule(nil),s.guardStatus.Rules...)
-	err:=s.guard.Start(context.Background(),rules,func(ctx context.Context,rules []processguard.Rule,_ func(processguard.Process))error{
-		watchErr:=processguard.Watch(ctx,rules,func(p processguard.Process){
-			parent:=processguard.Process{PID:p.ParentPID}
-			if scanned,e:=processguard.Scan();e==nil{for _,candidate:=range scanned{if candidate.PID==p.ParentPID{parent=candidate;break}}}
-			for _,rule:=range rules{
-				if !processguard.Match(rule,p,parent){continue}
-				record:=processguard.Record{Timestamp:time.Now().UTC().Format(time.RFC3339Nano),Name:p.Name,PID:p.PID,ParentPID:p.ParentPID,ParentName:parent.Name,Path:p.Path}
-				if processguard.IsProtected(p.Name) {
-					record.Result="拒绝";record.Detail="核心进程保护"
-				} else if p.Path=="" {
-					record.Result="失败";record.Detail="无法读取完整映像路径"
-				} else if killErr:=elevation.TerminateProcess(p.PID,p.CreationTime,p.Path);killErr!=nil {
-					record.Result="失败";record.Detail=killErr.Error()
-				} else {
-					record.Result="已结束";record.Detail="WMI 发现进程启动后已结束"
-				}
-				s.guardMu.Lock()
-				s.guardStatus.History=append(s.guardStatus.History,record)
-				if len(s.guardStatus.History)>100{s.guardStatus.History=append([]processguard.Record(nil),s.guardStatus.History[len(s.guardStatus.History)-100:]...)}
-				if saveErr:=s.persistProcessGuardLocked();saveErr!=nil{s.logger.Error("保存进程拦截历史失败","error",saveErr)}
-				s.guardMu.Unlock()
-				s.logger.Info("进程启动限制处理结果","name",p.Name,"pid",p.PID,"parent_pid",p.ParentPID,"path",p.Path,"result",record.Result,"detail",record.Detail)
-				return
+	handler:=func(p processguard.Process) {
+		parent:=processguard.Process{PID:p.ParentPID}
+		if scanned,e:=processguard.Scan();e==nil { for _,candidate:=range scanned { if candidate.PID==p.ParentPID { parent=candidate;break } } }
+		for _,rule:=range rules {
+			if !processguard.Match(rule,p,parent) { continue }
+			record:=processguard.Record{Timestamp:time.Now().UTC().Format(time.RFC3339Nano),Name:p.Name,PID:p.PID,ParentPID:p.ParentPID,ParentName:parent.Name,Path:p.Path}
+			if processguard.IsProtected(p.Name) {
+				record.Result="拒绝";record.Detail="核心进程保护"
+			} else if p.Path=="" || p.CreationTime==0 {
+				record.Result="失败";record.Detail="无法读取完整映像路径或进程创建时间"
+			} else if killErr:=elevation.TerminateProcess(p.PID,p.CreationTime,p.Path);killErr!=nil {
+				record.Result="失败";record.Detail=killErr.Error()
+			} else {
+				record.Result="已结束";record.Detail="WMI 发现进程启动后已结束"
 			}
-		})
-		if watchErr!=nil && ctx.Err()==nil { s.guardMu.Lock(); s.guardStatus.Error=watchErr.Error(); s.guardStatus.Watching=false; s.guardMu.Unlock(); s.logger.Error("进程启动限制 WMI 监听异常","error",watchErr) }
+			s.guardMu.Lock()
+			s.guardStatus.History=append(s.guardStatus.History,record)
+			if len(s.guardStatus.History)>100 { s.guardStatus.History=append([]processguard.Record(nil),s.guardStatus.History[len(s.guardStatus.History)-100:]...) }
+			if saveErr:=s.persistProcessGuardLocked();saveErr!=nil { s.logger.Error("保存进程拦截历史失败","error",saveErr) }
+			s.guardMu.Unlock()
+			s.logger.Info("进程启动限制处理结果","name",p.Name,"pid",p.PID,"parent_pid",p.ParentPID,"path",p.Path,"result",record.Result,"detail",record.Detail)
+			return
+		}
+	}
+	err:=s.guard.Start(context.Background(),rules,func(ctx context.Context,rules []processguard.Rule,onProcess func(processguard.Process))error {
+		watchErr:=processguard.Watch(ctx,rules,onProcess)
+		if watchErr!=nil && ctx.Err()==nil {
+			s.guardMu.Lock();s.guardStatus.Error=watchErr.Error();s.guardStatus.Watching=false;s.guardMu.Unlock()
+			s.logger.Error("进程启动限制 WMI 监听异常","error",watchErr)
+		}
 		return watchErr
-	})
-	if err!=nil{s.guardStatus.Error=err.Error();s.logger.Error("启动进程启动限制监听失败","error",err);return}
+	},handler)
+	if err!=nil { s.guardStatus.Error=err.Error();s.logger.Error("启动进程启动限制监听失败","error",err);return }
 	s.guardStatus.Watching=true
 	s.guardStatus.Error=""
 }
