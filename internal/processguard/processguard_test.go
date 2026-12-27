@@ -1,6 +1,9 @@
 package processguard
 
-import "testing"
+import (
+	"context"
+	"testing"
+)
 
 func TestProtectedCoreProcesses(t *testing.T) {
 	for _,name:=range []string{"LeagueClient.exe","LeagueClientUx.exe","League of Legends.exe","RiotClientServices.exe","TFTTencentClient.exe","TFTTencentClient-Win64-Shipping.exe","SGuard64.exe","SGuardSvc64.exe"} {
