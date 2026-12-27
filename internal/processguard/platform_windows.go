@@ -181,7 +181,16 @@ func scanWMIProcesses() ([]Process, error) {
 		if pid == 0 { continue }
 		if name == "" { name = filepath.Base(path) }
 		if name == "" { name = fmt.Sprintf("PID %d", pid) }
-		_, created := processDetails(pid)
+		// WMI's ExecutablePath may be empty for processes whose image path
+		// cannot be queried through the WMI provider. Query the process handle
+		// as a fallback and keep that full path instead of discarding it.
+		detailPath, created := processDetails(pid)
+		if strings.TrimSpace(path) == "" {
+			path = detailPath
+		}
+		if path != "" {
+			name = filepath.Base(path)
+		}
 		out = append(out, Process{PID: pid, ParentPID: parentPID, Name: name, Path: path, CreationTime: created})
 	}
 	if len(out) == 0 { return nil, fmt.Errorf("WMI 查询到 %d 个条目，但未能读取任何有效 PID", count) }
