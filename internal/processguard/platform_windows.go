@@ -338,77 +338,70 @@ func Watch(ctx context.Context, rules []Rule, onProcess func(Process)) error {
 
 // WatchWithStatus reports readiness only after the WMI event subscription is created.
 func WatchWithStatus(ctx context.Context, rules []Rule, onReady func(string), onProcess func(Process)) error {
-	runtime.LockOSThread()
-	defer runtime.UnlockOSThread()
-	if err := ole.CoInitializeEx(0, ole.COINIT_MULTITHREADED); err != nil {
-		return fmt.Errorf("初始化 WMI COM 失败: %w", err)
+	// This is a presence monitor, not a process-start event subscription.
+	// Scan immediately so processes that were already running when monitoring
+	// began are handled, then repeat the scan at a steady interval.
+	names := make(map[string]struct{}, len(rules))
+	for _, rule := range rules {
+		names[strings.ToLower(strings.TrimSpace(rule.Name))] = struct{}{}
 	}
-	defer ole.CoUninitialize()
-	conditions := make([]string, 0, len(rules))
-	for _, r := range rules {
-		name := strings.ReplaceAll(r.Name, "'", "''")
-		conditions = append(conditions, "ProcessName = '"+name+"'")
+	if len(names) == 0 {
+		return fmt.Errorf("进程拦截规则为空")
 	}
-	query := "SELECT * FROM Win32_ProcessStartTrace WHERE " + strings.Join(conditions, " OR ")
-	unknown, err := oleutil.CreateObject("WbemScripting.SWbemLocator")
-	if err != nil { return err }
-	defer unknown.Release()
-	locator, err := unknown.QueryInterface(ole.IID_IDispatch)
-	if err != nil { return err }
-	defer locator.Release()
-	sv, err := oleutil.CallMethod(locator, "ConnectServer", ".", "root\\cimv2")
-	if err != nil { return err }
-	defer sv.Clear()
-	services := sv.ToIDispatch()
-	if services == nil { return fmt.Errorf("WMI 服务连接无效") }
-	sub, err := oleutil.CallMethod(services, "ExecNotificationQuery", query)
-	if err != nil { return fmt.Errorf("创建 WMI 动态订阅失败: %w", err) }
-	defer sub.Clear()
-	source := sub.ToIDispatch()
-	if source == nil { return fmt.Errorf("WMI 订阅对象无效") }
 	if onReady != nil {
-		names := make([]string, 0, len(rules))
-		for _, rule := range rules { names = append(names, rule.Name) }
-		onReady(fmt.Sprintf("WMI 进程启动订阅已建立；规则进程名：%s", strings.Join(names, ", ")))
+		onReady(fmt.Sprintf("进程存在状态轮询已启动；规则进程名：%s；检查间隔：1 秒", strings.Join(ruleNames(rules), ", ")))
 	}
-	for ctx.Err() == nil {
-		v, err := oleutil.CallMethod(source, "NextEvent", 250)
+
+	seen := make(map[string]struct{})
+	scan := func() error {
+		processes, err := Scan()
 		if err != nil {
-			if isTimeout(err) { continue }
-			return fmt.Errorf("读取 WMI 进程启动事件失败: %w", err)
+			return err
 		}
-		obj := v.ToIDispatch()
-		if obj == nil { v.Clear(); continue }
-		name := getString(obj, "ProcessName")
-		pid := getUint(obj, "ProcessID")
-		parent := getUint(obj, "ParentProcessID")
-		v.Clear()
-		if pid == 0 || name == "" { continue }
-		// A process-start trace can arrive before Windows exposes its image
-		// path. Retry briefly and read path + creation time from the same handle.
-		var path string
-		var created uint64
-		for attempt := 0; attempt < 20; attempt++ {
-			path, created = processDetails(pid)
-			if path != "" && created != 0 {
-				break
+		current := make(map[string]struct{})
+		for _, p := range processes {
+			if _, ok := names[strings.ToLower(strings.TrimSpace(p.Name))]; !ok {
+				continue
 			}
-			if ctx.Err() != nil {
-				break
+			identity := fmt.Sprintf("%d|%d|%s", p.PID, p.CreationTime, strings.ToLower(filepath.Clean(p.Path)))
+			current[identity] = struct{}{}
+			if _, alreadyHandled := seen[identity]; alreadyHandled {
+				continue
 			}
-			time.Sleep(50 * time.Millisecond)
+			seen[identity] = struct{}{}
+			if onProcess != nil {
+				onProcess(p)
+			}
 		}
-		if onProcess != nil {
-			onProcess(Process{
-				PID: pid,
-				ParentPID: parent,
-				Name: name,
-				Path: path,
-				CreationTime: created,
-			})
+		// Forget processes that no longer exist. If Windows later reuses a PID,
+		// its new creation time produces a different identity and is checked.
+		seen = current
+		return nil
+	}
+
+	if err := scan(); err != nil && onReady != nil {
+		onReady("首次进程存在状态扫描失败，将继续重试：" + err.Error())
+	}
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-ticker.C:
+			if err := scan(); err != nil && onReady != nil {
+				onReady("进程存在状态扫描失败，将继续重试：" + err.Error())
+			}
 		}
 	}
-	return nil
+}
+
+func ruleNames(rules []Rule) []string {
+	names := make([]string, 0, len(rules))
+	for _, rule := range rules {
+		names = append(names, rule.Name)
+	}
+	return names
 }
 
 func getString(d *ole.IDispatch, n string) string {
