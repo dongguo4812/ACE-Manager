@@ -263,6 +263,17 @@ func createUpdateWorkspace(applicationDir string) (string, error) {
 	return os.MkdirTemp(applicationDir, ".ace-manager-update-*")
 }
 
+// findResumableWorkspace reuses a previous update workspace only when it contains
+// a partial file for this exact release asset.
+func findResumableWorkspace(root, assetName string) string {
+	matches, _ := filepath.Glob(filepath.Join(root, ".ace-manager-update-*"))
+	for i := len(matches)-1; i >= 0; i-- {
+		info, err := os.Stat(filepath.Join(matches[i], assetName+".part"))
+		if err == nil && info.Mode().IsRegular() && info.Size() > 0 { return matches[i] }
+	}
+	return ""
+}
+
 func (s *UpdateService) InstallUpdate() (resultErr error) {
 	if logger := s.log(); logger != nil {
 		logger.Info("update installation requested")
@@ -290,13 +301,15 @@ func (s *UpdateService) InstallUpdate() (resultErr error) {
 		if err := os.MkdirAll(s.tempRoot, 0o700); err != nil { return fmt.Errorf("创建更新临时目录根目录失败：%w", err) }
 		workspaceRoot = s.tempRoot
 	}
-	tempDir, err := createUpdateWorkspace(workspaceRoot)
-	if err != nil {
-		return fmt.Errorf("创建更新临时目录失败：%w", err)
+	tempDir := findResumableWorkspace(workspaceRoot, s.asset.Name)
+	if tempDir == "" {
+		tempDir, err = createUpdateWorkspace(workspaceRoot)
+		if err != nil { return fmt.Errorf("创建更新临时目录失败：%w", err) }
 	}
 	packagePath := filepath.Join(tempDir, s.asset.Name)
 	if err := s.downloadAndVerify(packagePath); err != nil {
-		_ = os.RemoveAll(tempDir)
+		// Keep the partial package so the next attempt (including after an app restart)
+		// can continue from the last successfully written byte.
 		return err
 	}
 	task := map[string]any{
@@ -370,7 +383,6 @@ func (s *UpdateService) downloadAndVerify(destination string) error {
 	if s.asset.Size <= 0 || s.asset.Size > 1<<30 { return fmt.Errorf("Release 更新包大小异常：%d 字节", s.asset.Size) }
 
 	partialPath := destination + ".part"
-	defer os.Remove(partialPath)
 	s.progressDownloaded.Store(0)
 	s.progressTotal.Store(s.asset.Size)
 	s.progressStartedAt.Store(time.Now().UnixNano())
@@ -401,9 +413,9 @@ func (s *UpdateService) downloadAndVerify(destination string) error {
 	closeErr := file.Close()
 	if copyErr != nil { return fmt.Errorf("计算更新包 SHA256 失败：%w", copyErr) }
 	if closeErr != nil { return fmt.Errorf("关闭更新包失败：%w", closeErr) }
-	if written != s.asset.Size { return fmt.Errorf("更新包大小不匹配：期望 %d 字节，实际 %d 字节", s.asset.Size, written) }
+	if written != s.asset.Size { _ = os.Remove(partialPath); return fmt.Errorf("更新包大小不匹配：期望 %d 字节，实际 %d 字节", s.asset.Size, written) }
 	actual := hex.EncodeToString(hash.Sum(nil))
-	if actual != expected { return fmt.Errorf("更新包 SHA256 校验失败：期望 %s，实际 %s", expected, actual) }
+	if actual != expected { _ = os.Remove(partialPath); return fmt.Errorf("更新包 SHA256 校验失败：期望 %s，实际 %s", expected, actual) }
 
 	if s.packageType == "portable" {
 		reader, err := zip.OpenReader(partialPath)
@@ -454,6 +466,10 @@ func (s *UpdateService) downloadUpdateSource(partialPath, downloadURL string, to
 	}
 	if offset > 0 && response.StatusCode != http.StatusPartialContent {
 		return fmt.Errorf("续传请求返回 HTTP %d", response.StatusCode)
+	}
+	if offset > 0 {
+		contentRange := response.Header.Get("Content-Range")
+		if !strings.HasPrefix(contentRange, fmt.Sprintf("bytes %d-", offset)) { return fmt.Errorf("续传范围不匹配：期望从 %d 字节继续，服务器返回 %q", offset, contentRange) }
 	}
 	if offset == 0 && response.StatusCode != http.StatusOK {
 		return fmt.Errorf("下载请求返回 HTTP %d", response.StatusCode)
