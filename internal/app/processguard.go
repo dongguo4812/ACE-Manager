@@ -119,6 +119,7 @@ func (s *Service) startProcessGuardLocked() {
 			if !strings.EqualFold(rule.Name, p.Name) {
 				continue
 			}
+			s.logger.Info("进程启动限制收到匹配名称的 WMI 事件", "name", p.Name, "pid", p.PID, "parent_pid", p.ParentPID, "path", p.Path, "creation_time", p.CreationTime, "rule_path", rule.Path)
 			record := processguard.Record{
 				Timestamp: time.Now().UTC().Format(time.RFC3339Nano),
 				Name: p.Name, PID: p.PID, ParentPID: p.ParentPID,
@@ -157,7 +158,10 @@ func (s *Service) startProcessGuardLocked() {
 		}
 	}
 	err := s.guard.Start(context.Background(), rules, func(ctx context.Context, rules []processguard.Rule, onProcess func(processguard.Process)) error {
-		stop, startErr := elevation.StartProcessGuardMonitor(ctx, rules, onProcess, func(watchErr error) {
+		s.logger.Info("正在请求管理员辅助进程建立 WMI 监听", "rule_count", len(rules), "rules", rules)
+		stop, startErr := elevation.StartProcessGuardMonitor(ctx, rules, onProcess, func(message string) {
+			s.logger.Info("进程启动限制监控诊断", "detail", message)
+		}, func(watchErr error) {
 			s.guardMu.Lock()
 			s.guardStatus.Error = watchErr.Error()
 			s.guardStatus.Watching = false
@@ -183,6 +187,7 @@ func (s *Service) startProcessGuardLocked() {
 	}
 	s.guardStatus.Watching = true
 	s.guardStatus.Error = ""
+	s.logger.Info("进程启动限制监听启动请求已接受；等待管理员辅助进程确认 WMI 订阅就绪", "rule_count", len(rules), "rules", rules)
 }
 
 func (s *Service) loadProcessGuard() error {
