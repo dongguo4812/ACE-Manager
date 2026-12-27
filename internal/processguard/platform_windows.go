@@ -133,8 +133,6 @@ func scanNativeProcesses() ([]Process, error) {
 	return out, nil
 }
 
-}
-
 func scanWMIProcesses() ([]Process, error) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
