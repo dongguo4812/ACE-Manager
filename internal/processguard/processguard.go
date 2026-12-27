@@ -77,7 +77,7 @@ func (g *Guard) Stop() {
 func NormalizeRule(p Process, parent Process) (Rule,error) {
 	name:=strings.TrimSpace(p.Name)
 	path:=strings.TrimSpace(p.Path)
-	if p.PID==0 || name=="" || path=="" { return Rule{},fmt.Errorf("进程缺少 PID、名称或完整映像路径，不能加入拦截列表") }
+	if p.PID==0 || p.CreationTime==0 || name=="" || path=="" { return Rule{},fmt.Errorf("进程缺少 PID、创建时间、名称或完整映像路径，不能安全加入拦截列表") }
 	if IsProtected(name) { return Rule{},fmt.Errorf("%s 属于受保护的 LOL/TFT/ACE 核心进程，禁止加入拦截列表",name) }
 	return Rule{Name:name,Path:path,ParentName:parent.Name,ParentPath:parent.Path,AddedAt:time.Now().UTC().Format(time.RFC3339Nano)},nil
 }
