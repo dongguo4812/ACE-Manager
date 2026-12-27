@@ -28,6 +28,7 @@ type UpdateProgress struct {
 	Percentage float64 `json:"percentage"`
 	Downloaded int64 `json:"downloaded"`
 	Total int64 `json:"total"`
+	Speed int64 `json:"speed"`
 }
 
 func (s *Service) GetAppVersion() string { return s.version }
@@ -41,7 +42,7 @@ func (s *Service) CheckForUpdates() (UpdateInfo, error) {
 func (s *Service) GetUpdateProgress() UpdateProgress {
 	if s.updateService == nil { return UpdateProgress{Stage:"idle"} }
 	result := s.updateService.GetUpdateProgress()
-	return UpdateProgress{Stage:result.Stage, Percentage:result.Percentage, Downloaded:result.Downloaded, Total:result.Total}
+	return UpdateProgress{Stage:result.Stage, Percentage:result.Percentage, Downloaded:result.Downloaded, Total:result.Total, Speed:result.Speed}
 }
 
 func (s *Service) InstallUpdate() error {
