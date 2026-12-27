@@ -274,7 +274,13 @@ func VerifyProcessIdentity(snapshot Process) (Process, error) {
 	if path == "" || created == 0 {
 		return Process{}, fmt.Errorf("无法重新读取 PID %d 的进程身份；进程可能已退出或权限不足", snapshot.PID)
 	}
-	if created != snapshot.CreationTime {
+	// CreationTime is a Windows FILETIME (100-nanosecond ticks). Its
+	// uint64 value exceeds JavaScript's exact integer range (2^53), so the
+	// frontend may round it when sending the selected snapshot back to Go.
+	// Compare at the precision preserved by the JSON/JavaScript round-trip;
+	// this still distinguishes real PID reuse (whose timestamp differs by
+	// far more than a few FILETIME ticks).
+	if float64(created) != float64(snapshot.CreationTime) {
 		return Process{}, fmt.Errorf("PID %d 对应的进程已退出并被新进程复用，请重新扫描（创建时间不一致）", snapshot.PID)
 	}
 	if !strings.EqualFold(filepath.Clean(path), filepath.Clean(snapshot.Path)) {
