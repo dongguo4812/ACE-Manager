@@ -95,6 +95,7 @@ func(s *Service)StopProcessMonitor()error{
 
 // Close 在桌面应用退出时停止所有后台任务。
 func(s *Service)Close(){
+ s.guardMu.Lock(); s.guardStatus.Enabled=false; s.guard.Stop(); s.guardStatus.Watching=false; _ = s.persistProcessGuardLocked(); s.guardMu.Unlock()
  s.mu.Lock();for _,task:=range s.scans{task.cancel()};s.mu.Unlock()
  if err:=s.StopProcessMonitor();err!=nil{s.logger.Error("关闭进程监控失败","error",err)}
  s.logger.Info("保留已保存的 ACE 进程优先级策略；应用退出时不会恢复系统优先级")
