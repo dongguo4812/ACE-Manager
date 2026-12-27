@@ -82,10 +82,15 @@ func (s *Service) startProcessGuardLocked() {
 			for _,rule:=range rules{
 				if !processguard.Match(rule,p,parent){continue}
 				record:=processguard.Record{Timestamp:time.Now().UTC().Format(time.RFC3339Nano),Name:p.Name,PID:p.PID,ParentPID:p.ParentPID,ParentName:parent.Name,Path:p.Path}
-				if processguard.IsProtected(p.Name){record.Result="拒绝";record.Detail="核心进程保护"}
-				else if p.Path==""{record.Result="失败";record.Detail="无法读取完整映像路径"}
-				else if killErr:=elevation.TerminateProcess(p.PID,p.CreationTime,p.Path);killErr!=nil{record.Result="失败";record.Detail=killErr.Error()}
-				else{record.Result="已结束";record.Detail="WMI 发现进程启动后已结束"}
+				if processguard.IsProtected(p.Name) {
+					record.Result="拒绝";record.Detail="核心进程保护"
+				} else if p.Path=="" {
+					record.Result="失败";record.Detail="无法读取完整映像路径"
+				} else if killErr:=elevation.TerminateProcess(p.PID,p.CreationTime,p.Path);killErr!=nil {
+					record.Result="失败";record.Detail=killErr.Error()
+				} else {
+					record.Result="已结束";record.Detail="WMI 发现进程启动后已结束"
+				}
 				s.guardMu.Lock()
 				s.guardStatus.History=append(s.guardStatus.History,record)
 				if len(s.guardStatus.History)>100{s.guardStatus.History=append([]processguard.Record(nil),s.guardStatus.History[len(s.guardStatus.History)-100:]...)}
