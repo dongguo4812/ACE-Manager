@@ -372,14 +372,25 @@ func serveHelper(conn net.Conn) error {
 		case "process_terminate":
 			if err := enableDebugPrivilege(); err != nil { res.OK=false; res.Error=err.Error(); break }
 			if req.PID==0 || req.CreationTime==0 || strings.TrimSpace(req.Path)=="" { res.OK=false; res.Error="目标进程身份参数无效"; break }
-			state, readErr := priority.ReadPriority(req.PID)
-			if readErr!=nil { res.OK=false; res.Error=readErr.Error(); break }
-			if state.CreationTime100ns!=req.CreationTime || !strings.EqualFold(filepath.Clean(state.ExecutablePath),filepath.Clean(req.Path)) { res.OK=false; res.Error="目标进程身份或映像路径已变化，拒绝结束"; break }
-			base:=strings.ToLower(filepath.Base(state.ExecutablePath))
-			protected:=map[string]bool{"sguard64.exe":true,"sguardsvc64.exe":true,"leagueclient.exe":true,"leagueclientux.exe":true,"league of legends.exe":true,"riotclientservices.exe":true,"riotclientux.exe":true,"tfttencentclient.exe":true,"tfttencentclient-win64-shipping.exe":true}
-			if protected[base] { res.OK=false; res.Error="目标属于 LOL/TFT/ACE 核心进程，拒绝结束"; break }
+			// Open once, verify identity on this exact handle, then terminate the
+			// same handle. This avoids a PID-reuse race between verification and kill.
 			h,_,openErr:=kernel32.NewProc("OpenProcess").Call(0x0001|0x1000,0,uintptr(req.PID))
 			if h==0 { res.OK=false; res.Error=fmt.Sprintf("打开目标进程失败: %v",openErr); break }
+			var created, exited, kernelTime, userTime syscall.Filetime
+			gotTimes,_,timeErr:=kernel32.NewProc("GetProcessTimes").Call(h,uintptr(unsafe.Pointer(&created)),uintptr(unsafe.Pointer(&exited)),uintptr(unsafe.Pointer(&kernelTime)),uintptr(unsafe.Pointer(&userTime)))
+			if gotTimes==0 { procCloseHandle.Call(h); res.OK=false; res.Error=fmt.Sprintf("读取目标进程创建时间失败: %v",timeErr); break }
+			creation:=uint64(created.HighDateTime)<<32|uint64(created.LowDateTime)
+			var pathBuffer [32768]uint16
+			pathLength:=uint32(len(pathBuffer))
+			gotPath,_,pathErr:=kernel32.NewProc("QueryFullProcessImageNameW").Call(h,0,uintptr(unsafe.Pointer(&pathBuffer[0])),uintptr(unsafe.Pointer(&pathLength)))
+			if gotPath==0 { procCloseHandle.Call(h); res.OK=false; res.Error=fmt.Sprintf("读取目标进程映像路径失败: %v",pathErr); break }
+			currentPath:=syscall.UTF16ToString(pathBuffer[:pathLength])
+			if creation!=req.CreationTime || !strings.EqualFold(filepath.Clean(currentPath),filepath.Clean(req.Path)) {
+				procCloseHandle.Call(h); res.OK=false; res.Error="目标进程身份或映像路径已变化，拒绝结束"; break
+			}
+			base:=strings.ToLower(filepath.Base(currentPath))
+			protected:=map[string]bool{"sguard64.exe":true,"sguardsvc64.exe":true,"leagueclient.exe":true,"leagueclientux.exe":true,"league of legends.exe":true,"riotclientservices.exe":true,"riotclientux.exe":true,"tfttencentclient.exe":true,"tfttencentclient-win64-shipping.exe":true}
+			if protected[base] { procCloseHandle.Call(h); res.OK=false; res.Error="目标属于 LOL/TFT/ACE 核心进程，拒绝结束"; break }
 			terminated,_,termErr:=kernel32.NewProc("TerminateProcess").Call(h,1)
 			procCloseHandle.Call(h)
 			if terminated==0 { res.OK=false; res.Error=fmt.Sprintf("结束目标进程失败: %v",termErr) }
