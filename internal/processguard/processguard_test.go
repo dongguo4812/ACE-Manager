@@ -10,12 +10,12 @@ func TestProtectedCoreProcesses(t *testing.T) {
 }
 
 func TestMatchRequiresExactImagePathOnly(t *testing.T) {
-	rule := Rule{Name: "LolAlCoach.exe", Path: `D:\\Games\\LolAlCoach.exe`, ParentName: "OldParent.exe", ParentPath: `D:\\Old\\Parent.exe`}
-	p := Process{Name: "LolAlCoach.exe", Path: `D:\\Games\\LolAlCoach.exe`}
+	rule := Rule{Name: "LolAlCoach.exe", Path: `D:\Games\LolAlCoach.exe`, ParentName: "OldParent.exe", ParentPath: `D:\Old\Parent.exe`}
+	p := Process{Name: "LolAlCoach.exe", Path: `D:\Games\LolAlCoach.exe`}
 	if !Match(rule, p, Process{}) { t.Fatal("matching image path must not require parent information") }
-	parent := Process{Name: "OtherParent.exe", Path: `C:\\Other\\Parent.exe`}
+	parent := Process{Name: "OtherParent.exe", Path: `C:\Other\Parent.exe`}
 	if !Match(rule, p, parent) { t.Fatal("parent identity must not affect image-path matching") }
-	p.Path = `C:\\Other\\LolAlCoach.exe`
+	p.Path = `C:\Other\LolAlCoach.exe`
 	if Match(rule, p, parent) { t.Fatal("same name with a different image path must not match") }
 }
 
