@@ -27,7 +27,7 @@ func (s *Service) GetProcessGuardStatus() processguard.Status {
 	return status
 }
 
-// AddProcessGuardRules 将用户选中的 PID 转换为带完整路径及父进程约束的规则，并立即更新 WMI 订阅。
+// AddProcessGuardRules 将用户选中的进程转换为仅按完整映像路径匹配的规则，并立即更新 WMI 订阅。
 func (s *Service) AddProcessGuardRules(selected []processguard.Process) error {
 	if len(selected) == 0 {
 		return fmt.Errorf("请先选择要加入拦截列表的进程")
@@ -45,22 +45,11 @@ func (s *Service) AddProcessGuardRules(selected []processguard.Process) error {
 		verified = append(verified, current)
 	}
 
-	// Parent details are descriptive constraints only. Resolve them on a
-	// best-effort basis; failure to enumerate unrelated processes must not
-	// invalidate the selected process identity.
-	parents := make(map[uint32]processguard.Process)
-	if processes, err := processguard.Scan(); err == nil {
-		for _, p := range processes {
-			parents[p.PID] = p
-		}
-	}
-
 	s.guardMu.Lock()
 	defer s.guardMu.Unlock()
 	nextRules := append([]processguard.Rule(nil), s.guardStatus.Rules...)
 	for _, p := range verified {
-		parent := parents[p.ParentPID]
-		rule, err := processguard.NormalizeRule(p, parent)
+		rule, err := processguard.NormalizeRule(p, processguard.Process{})
 		if err != nil {
 			return err
 		}
@@ -124,22 +113,16 @@ func (s *Service) startProcessGuardLocked() {
 	}
 	rules := append([]processguard.Rule(nil), s.guardStatus.Rules...)
 	handler := func(p processguard.Process) {
-		// Parent identity was resolved by the elevated WMI helper at event
-		// time. Do not rescan all processes in the unelevated desktop process:
-		// protected parent paths may be unreadable there.
-		parent := processguard.Process{
-			PID: p.ParentPID,
-			Name: p.ParentName,
-			Path: p.ParentPath,
-		}
+		// Match only the current process executable path. Parent data is
+		// retained for history/display, never used as an interception condition.
 		for _, rule := range rules {
-			if !processguard.Match(rule, p, parent) {
+			if !processguard.Match(rule, p, processguard.Process{}) {
 				continue
 			}
 			record := processguard.Record{
 				Timestamp: time.Now().UTC().Format(time.RFC3339Nano),
 				Name: p.Name, PID: p.PID, ParentPID: p.ParentPID,
-				ParentName: parent.Name, Path: p.Path,
+				ParentName: p.ParentName, Path: p.Path,
 			}
 			if processguard.IsProtected(p.Name) {
 				record.Result = "拒绝"
