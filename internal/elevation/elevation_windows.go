@@ -325,7 +325,7 @@ func serveHelper(conn net.Conn) error {
 		case "guard_start":
 			if guardCancel != nil {
 				res.OK = false
-				res.Error = "进程启动限制 WMI 监听已经启动"
+				res.Error = "进程存在状态监控已经启动"
 				break
 			}
 			if len(req.Rules) == 0 {
@@ -348,7 +348,7 @@ func serveHelper(conn net.Conn) error {
 			guardErrMu.Lock()
 			guardErr = ""
 			guardErrMu.Unlock()
-			select { case guardDiagnostics <- fmt.Sprintf("管理员辅助进程已接受 WMI 监听请求；规则数=%d", len(req.Rules)): default: }
+			select { case guardDiagnostics <- fmt.Sprintf("管理员辅助进程已接受进程存在状态监控请求；规则数=%d", len(req.Rules)): default: }
 			go func(rules []processguard.Rule) {
 				err := processguard.WatchWithStatus(guardCtx, rules, func(message string) {
 					select { case guardDiagnostics <- message: default: }
@@ -364,7 +364,7 @@ func serveHelper(conn net.Conn) error {
 					guardErrMu.Lock()
 					guardErr = err.Error()
 					guardErrMu.Unlock()
-					select { case guardDiagnostics <- "WMI 监听已退出：" + err.Error(): default: }
+					select { case guardDiagnostics <- "进程存在状态监控已退出：" + err.Error(): default: }
 				}
 			}(append([]processguard.Rule(nil), req.Rules...))
 		case "guard_poll":
@@ -655,12 +655,12 @@ func invokeWithoutRetry(req request) error {
 }
 
 
-// StartProcessGuardMonitor creates the filtered WMI subscription inside the
-// elevated helper and forwards only matching process-start events.
+// StartProcessGuardMonitor polls the current process list inside the elevated
+// helper and forwards newly observed instances matching the configured names.
 func StartProcessGuardMonitor(ctx context.Context, rules []processguard.Rule, onProcess func(processguard.Process), onDiagnostic func(string), onError func(error)) (func(), error) {
 	res, err := invoke(request{Command: "guard_start", Rules: rules})
 	if err != nil {
-		return nil, fmt.Errorf("启动管理员进程拦截 WMI 监听失败: %w", err)
+		return nil, fmt.Errorf("启动管理员进程存在状态监控失败: %w", err)
 	}
 	if !res.OK {
 		return nil, fmt.Errorf("启动管理员进程拦截 WMI 监听失败: %s", res.Error)
@@ -687,7 +687,7 @@ func StartProcessGuardMonitor(ctx context.Context, rules []processguard.Rule, on
 				}
 				for _, p := range res.GuardEvents {
 					if onDiagnostic != nil {
-						onDiagnostic(fmt.Sprintf("主程序收到 WMI 事件：%s PID=%d ParentPID=%d Path=%s CreationTime=%d", p.Name, p.PID, p.ParentPID, p.Path, p.CreationTime))
+						onDiagnostic(fmt.Sprintf("主程序收到进程存在监控结果：%s PID=%d ParentPID=%d Path=%s CreationTime=%d", p.Name, p.PID, p.ParentPID, p.Path, p.CreationTime))
 					}
 					if onProcess != nil { onProcess(p) }
 				}
