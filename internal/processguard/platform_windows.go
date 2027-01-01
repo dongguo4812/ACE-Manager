@@ -79,7 +79,7 @@ func scanProcesses(filter map[string]struct{}) ([]Process, error) {
 		return processes, nil
 	}
 	native, nativeErr := scanNativeProcesses(filter)
-	if nativeErr == nil && (len(native) > 0 || filter != nil) {
+	if nativeErr == nil && len(native) > 0 {
 		return native, nil
 	}
 	if wmiErr != nil && nativeErr != nil {
