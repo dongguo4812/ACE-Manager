@@ -314,8 +314,6 @@ func (s *wmiProcessScanner) scan(filter map[string]struct{}) ([]Process, error) 
 	return out, nil
 }
 
-}
-
 func variantUint(v *ole.VARIANT) uint32 {
 	if v == nil { return 0 }
 	switch x := v.Value().(type) {
@@ -492,19 +490,24 @@ func WatchWithStatus(ctx context.Context, rules []Rule, onReady func(string), on
 		filter := processNameFilter(ruleNames(rules))
 		var processes []Process
 		var wmiErr error
+		if scanner == nil && comInitialized {
+			// Retry connection establishment after an earlier connection failure.
+			if reopened, err := openWMIProcessScanner(); err == nil {
+				scanner = reopened
+			} else {
+				wmiErr = err
+			}
+		}
 		if scanner == nil {
-			wmiErr = fmt.Errorf("WMI 连接当前不可用")
+			if wmiErr == nil {
+				wmiErr = fmt.Errorf("WMI 连接当前不可用")
+			}
 		} else {
 			processes, wmiErr = scanner.scan(filter)
 			if wmiErr != nil {
-				// Drop a possibly stale connection and reconnect for the next scan.
+				// Drop a possibly stale connection; the next poll will reconnect.
 				scanner.Close()
 				scanner = nil
-				if comInitialized {
-					if reopened, err := openWMIProcessScanner(); err == nil {
-						scanner = reopened
-					}
-				}
 			}
 		}
 		if wmiErr != nil {
