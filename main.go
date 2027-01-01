@@ -10,6 +10,7 @@ import (
 	"github.com/dongguo4812/ACE-Manager/internal/app"
 	"github.com/dongguo4812/ACE-Manager/internal/elevation"
 	"github.com/dongguo4812/ACE-Manager/internal/logging"
+	"github.com/dongguo4812/ACE-Manager/internal/processguard"
 	"github.com/dongguo4812/ACE-Manager/internal/singleinstance"
 	"github.com/dongguo4812/ACE-Manager/internal/updater"
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -88,6 +89,9 @@ func main() {
 	service.SetUpdateQuitCallback(func() { app.Quit() })
 	service.SetMonitorEventEmitter(func(update any) {
 		app.Event.Emit("process-monitor:update", update)
+	})
+	service.SetProcessGuardEventEmitter(func(status processguard.Status) {
+		app.Event.Emit("process-guard:update", status)
 	})
 	window := app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Title: "ACE Manager", Width: 1180, Height: 760,
