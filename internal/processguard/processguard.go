@@ -3,6 +3,7 @@ package processguard
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -119,7 +120,7 @@ func (g *Guard) Stop() {
 func NormalizeRule(p Process, _ Process) (Rule,error) {
 	name:=strings.TrimSpace(p.Name)
 	path:=strings.TrimSpace(p.Path)
-	if p.PID==0 || p.CreationTime==0 || name=="" || path=="" { return Rule{},fmt.Errorf("进程缺少 PID、创建时间、名称或完整映像路径，不能安全加入拦截列表") }
+	if p.PID==0 || name=="" || path=="" { return Rule{},fmt.Errorf("进程缺少 PID、名称或完整映像路径，不能加入拦截列表") }
 	if IsProtected(name) { return Rule{},fmt.Errorf("%s 属于受保护的 LOL/TFT/ACE 核心进程，禁止加入拦截列表",name) }
 	return Rule{Name:name,Path:path,AddedAt:time.Now().UTC().Format(time.RFC3339Nano)},nil
 }
@@ -135,5 +136,5 @@ func IsProtected(name string) bool {
 func Match(rule Rule,p Process,parent Process) bool {
 	// A rule identifies only the executable image. Parent identity is descriptive
 	// metadata and must never prevent an exact image-path match.
-	return strings.EqualFold(strings.TrimSpace(rule.Path), strings.TrimSpace(p.Path))
+	return strings.EqualFold(filepath.Clean(strings.TrimSpace(rule.Path)), filepath.Clean(strings.TrimSpace(p.Path)))
 }
