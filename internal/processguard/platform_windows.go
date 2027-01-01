@@ -593,9 +593,11 @@ func consumeGuardProcessEvent(source *guardEventSource, eventType string, cache 
 	previous, ok := cache[pid]
 	if !ok || !strings.EqualFold(filepath.Base(previous.Path), name) { return nil }
 	// A PID may be reused before an older stop notification is consumed.
-	// If that PID currently has any process creation time, this stop event
-	// must not be applied to the cached (possibly newer) process instance.
-	if _, currentCreation := processDetails(pid); currentCreation != 0 {
+	// Ignore the stop event only when the PID now belongs to a different
+	// process instance. A terminated process can still expose its creation
+	// time through an open handle even though its image path is no longer
+	// queryable, so any non-zero creation time is not proof that it is alive.
+	if _, currentCreation := processDetails(pid); isDifferentProcessInstance(previous, currentCreation) {
 		return nil
 	}
 	delete(cache, pid)
