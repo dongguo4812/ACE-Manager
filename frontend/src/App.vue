@@ -66,8 +66,7 @@ function applyMonitorUpdate(update:MonitorUpdate){
 }
 function handleMonitorUpdate(update:MonitorUpdate){
  if(!update)return;
- if(update.state){monitorStatus.value.state=update.state;monitorStatus.value.error=update.error||""}
- if(monitorSnapshotLoading){if(update.event)pendingMonitorUpdates.push(update);return}
+ if(monitorSnapshotLoading){pendingMonitorUpdates.push(update);return}
  applyMonitorUpdate(update);
 }
 function refreshMonitor():Promise<void>{
