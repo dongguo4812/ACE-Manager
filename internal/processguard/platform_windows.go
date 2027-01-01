@@ -178,7 +178,78 @@ func buildWMIProcessQuery(filter map[string]struct{}) (string, error) {
 	return base + " WHERE (" + strings.Join(conditions, " OR ") + ")", nil
 }
 
+type wmiProcessScanner struct {
+	unknown  *ole.IUnknown
+	locator  *ole.IDispatch
+	server   *ole.VARIANT
+	services *ole.IDispatch
+}
+
+func openWMIProcessScanner() (*wmiProcessScanner, error) {
+	s := &wmiProcessScanner{}
+	unknown, err := oleutil.CreateObject("WbemScripting.SWbemLocator")
+	if err != nil {
+		return nil, err
+	}
+	s.unknown = unknown
+	locator, err := unknown.QueryInterface(ole.IID_IDispatch)
+	if err != nil {
+		s.Close()
+		return nil, err
+	}
+	s.locator = locator
+	server, err := oleutil.CallMethod(locator, "ConnectServer", ".", "root\\\\cimv2")
+	if err != nil {
+		s.Close()
+		return nil, err
+	}
+	s.server = server
+	s.services = server.ToIDispatch()
+	if s.services == nil {
+		s.Close()
+		return nil, fmt.Errorf("WMI 服务连接无效")
+	}
+	return s, nil
+}
+
+func (s *wmiProcessScanner) Close() {
+	if s == nil {
+		return
+	}
+	if s.server != nil {
+		s.server.Clear()
+		s.server = nil
+	}
+	if s.locator != nil {
+		s.locator.Release()
+		s.locator = nil
+	}
+	if s.unknown != nil {
+		s.unknown.Release()
+		s.unknown = nil
+	}
+	s.services = nil
+}
+
 func scanWMIProcesses(filter map[string]struct{}) ([]Process, error) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	if err := ole.CoInitializeEx(0, ole.COINIT_MULTITHREADED); err != nil {
+		return nil, fmt.Errorf("初始化 WMI COM 失败: %w", err)
+	}
+	defer ole.CoUninitialize()
+	scanner, err := openWMIProcessScanner()
+	if err != nil {
+		return nil, err
+	}
+	defer scanner.Close()
+	return scanner.scan(filter)
+}
+
+func (s *wmiProcessScanner) scan(filter map[string]struct{}) ([]Process, error) {
+	if s == nil || s.services == nil {
+		return nil, fmt.Errorf("WMI 服务连接未初始化")
+	}
 	query, err := buildWMIProcessQuery(filter)
 	if err != nil {
 		return nil, err
@@ -186,28 +257,7 @@ func scanWMIProcesses(filter map[string]struct{}) ([]Process, error) {
 	if filter != nil && query == "" {
 		return []Process{}, nil
 	}
-
-	runtime.LockOSThread()
-	defer runtime.UnlockOSThread()
-	if err := ole.CoInitializeEx(0, ole.COINIT_MULTITHREADED); err != nil {
-		return nil, fmt.Errorf("初始化 WMI COM 失败: %w", err)
-	}
-	defer ole.CoUninitialize()
-
-	unknown, err := oleutil.CreateObject("WbemScripting.SWbemLocator")
-	if err != nil { return nil, err }
-	defer unknown.Release()
-	locator, err := unknown.QueryInterface(ole.IID_IDispatch)
-	if err != nil { return nil, err }
-	defer locator.Release()
-
-	server, err := oleutil.CallMethod(locator, "ConnectServer", ".", "root\\cimv2")
-	if err != nil { return nil, err }
-	defer server.Clear()
-	services := server.ToIDispatch()
-	if services == nil { return nil, fmt.Errorf("WMI 服务连接无效") }
-
-	result, err := oleutil.CallMethod(services, "ExecQuery", query, "WQL", 0)
+	result, err := oleutil.CallMethod(s.services, "ExecQuery", query, "WQL", 0)
 	if err != nil { return nil, fmt.Errorf("查询 Win32_Process 失败: %w", err) }
 	defer result.Clear()
 	collection := result.ToIDispatch()
@@ -262,6 +312,8 @@ func scanWMIProcesses(filter map[string]struct{}) ([]Process, error) {
 	}
 	if len(out) == 0 && filter == nil { return nil, fmt.Errorf("WMI 查询到 %d 个条目，但未能读取任何有效 PID", count) }
 	return out, nil
+}
+
 }
 
 func variantUint(v *ole.VARIANT) uint32 {
@@ -393,6 +445,11 @@ func Watch(ctx context.Context, rules []Rule, onProcess func(Process)) error {
 
 // WatchWithStatus reports readiness after the presence-monitoring loop is initialized.
 func WatchWithStatus(ctx context.Context, rules []Rule, onReady func(string), onProcess func(Process)) error {
+	// Keep the COM apartment and WMI connection on one dedicated OS thread
+	// for the full lifetime of this watcher.
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+
 	// This is a presence monitor, not a process-start event subscription.
 	// Scan only configured executable names, and do so immediately so processes
 	// that were already running when monitoring began are handled.
@@ -403,14 +460,60 @@ func WatchWithStatus(ctx context.Context, rules []Rule, onReady func(string), on
 	if len(names) == 0 {
 		return fmt.Errorf("进程拦截规则为空")
 	}
+
+	comInitialized := false
+	var scanner *wmiProcessScanner
+	if err := ole.CoInitializeEx(0, ole.COINIT_MULTITHREADED); err != nil {
+		if onReady != nil {
+			onReady("初始化 WMI COM 失败，将使用 Native API 扫描并继续重试：" + err.Error())
+		}
+	} else {
+		comInitialized = true
+		if opened, err := openWMIProcessScanner(); err != nil {
+			if onReady != nil {
+				onReady("建立 WMI 连接失败，将使用 Native API 扫描：" + err.Error())
+			}
+		} else {
+			scanner = opened
+		}
+	}
+	if scanner != nil {
+		defer scanner.Close()
+	}
+	if comInitialized {
+		defer ole.CoUninitialize()
+	}
+
 	if onReady != nil {
 		onReady(fmt.Sprintf("进程存在状态轮询已启动；规则进程名：%s；检查间隔：10 秒", strings.Join(ruleNames(rules), ", ")))
 	}
 
 	scan := func() error {
-		processes, err := ScanMatchingNames(ruleNames(rules))
-		if err != nil {
-			return err
+		filter := processNameFilter(ruleNames(rules))
+		var processes []Process
+		var wmiErr error
+		if scanner == nil {
+			wmiErr = fmt.Errorf("WMI 连接当前不可用")
+		} else {
+			processes, wmiErr = scanner.scan(filter)
+			if wmiErr != nil {
+				// Drop a possibly stale connection and reconnect for the next scan.
+				scanner.Close()
+				scanner = nil
+				if comInitialized {
+					if reopened, err := openWMIProcessScanner(); err == nil {
+						scanner = reopened
+					}
+				}
+			}
+		}
+		if wmiErr != nil {
+			native, nativeErr := scanNativeProcesses(filter)
+			if nativeErr == nil {
+				processes = native
+			} else {
+				return fmt.Errorf("WMI 枚举失败：%v；Native API 枚举失败：%w", wmiErr, nativeErr)
+			}
 		}
 		for _, p := range processes {
 			if _, ok := names[strings.ToLower(strings.TrimSpace(p.Name))]; !ok {
