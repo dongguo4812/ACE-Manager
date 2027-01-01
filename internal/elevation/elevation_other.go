@@ -30,4 +30,5 @@ func SetPriorityClass(uint32, uint64, uint32) error {
 func IsConnected() bool { return false }
 func Close() {}
 
-func TerminateProcess(uint32,string) error { return fmt.Errorf("当前平台不支持管理员进程结束") }
+func TerminateProcess(uint32, string, uint64) error { return fmt.Errorf("当前平台不支持管理员进程结束") }
+func IsProcessRunning(uint32, string, uint64) (bool, error) { return false, fmt.Errorf("当前平台不支持管理员进程状态检查") }
