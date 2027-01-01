@@ -517,12 +517,17 @@ func openGuardEventSources(names map[string]struct{}) (*guardEventSource, *guard
 	conditions := make([]string, 0, len(sortedNames))
 	for _, name := range sortedNames { conditions = append(conditions, "ProcessName = '"+name+"'") }
 	where := strings.Join(conditions, " OR ")
-	startVariant, err := oleutil.CallMethod(services, "ExecNotificationQuery", "SELECT * FROM Win32_ProcessStartTrace WHERE ("+where+")", "WQL", 0)
-	if err != nil { return nil, nil, fmt.Errorf("订阅进程启动事件失败: %w", err) }
+	startQuery := "SELECT * FROM Win32_ProcessStartTrace WHERE " + where
+	// SWbemServices.ExecNotificationQuery accepts the WQL query as its
+	// required argument. Keep optional COM parameters omitted here: passing
+	// positional optional arguments through go-ole can produce WBEM_E_INVALID_PARAMETER.
+	startVariant, err := oleutil.CallMethod(services, "ExecNotificationQuery", startQuery)
+	if err != nil { return nil, nil, fmt.Errorf("订阅进程启动事件失败 (query=%q): %w", startQuery, err) }
 	startDispatch := startVariant.ToIDispatch()
 	if startDispatch == nil { startVariant.Clear(); return nil, nil, fmt.Errorf("进程启动事件订阅无效") }
-	stopVariant, err := oleutil.CallMethod(services, "ExecNotificationQuery", "SELECT * FROM Win32_ProcessStopTrace WHERE ("+where+")", "WQL", 0)
-	if err != nil { startVariant.Clear(); return nil, nil, fmt.Errorf("订阅进程退出事件失败: %w", err) }
+	stopQuery := "SELECT * FROM Win32_ProcessStopTrace WHERE " + where
+	stopVariant, err := oleutil.CallMethod(services, "ExecNotificationQuery", stopQuery)
+	if err != nil { startVariant.Clear(); return nil, nil, fmt.Errorf("订阅进程退出事件失败 (query=%q): %w", stopQuery, err) }
 	stopDispatch := stopVariant.ToIDispatch()
 	if stopDispatch == nil { startVariant.Clear(); stopVariant.Clear(); return nil, nil, fmt.Errorf("进程退出事件订阅无效") }
 	return &guardEventSource{dispatch:startDispatch, variant:startVariant}, &guardEventSource{dispatch:stopDispatch, variant:stopVariant}, nil
