@@ -164,6 +164,11 @@ function updateRemainingLabel(){const remaining=Math.max(0,updateProgress.value.
 async function refreshUpdateProgress(){
  try{updateProgress.value=await Service.GetUpdateProgress()}catch(e){console.error("读取更新进度失败",e)}
 }
+async function cancelUpdate(){
+ if(!updateInstalling.value||updateCancelling.value)return;
+ updateCancelling.value=true;
+ try{await Service.CancelUpdate()}catch(e){updateError.value=String(e);updateCancelling.value=false}
+}
 async function installUpdate(){
  if(updateInstalling.value||!updateInfo.value?.updateAvailable)return;
  updateInstalling.value=true;updateError.value="";updateProgress.value={stage:"preparing",percentage:0,downloaded:0,total:updateInfo.value.assetSize||0,speed:0};
@@ -234,7 +239,7 @@ async function copyPath(path:string){try{await navigator.clipboard.writeText(pat
 <div v-if="updateInstalling" class="update-progress">
 <div class="progress-top"><strong>{{updateStageLabel(updateProgress.stage)}}</strong><span>{{updateProgress.total?formatBytes(updateProgress.downloaded)+" / "+formatBytes(updateProgress.total):"请稍候…"}}</span></div>
 <div class="progress-track"><div class="progress-complete" :style="{width:Math.min(100,Math.max(0,updateProgress.percentage))+'%'}"></div></div>
-<div class="evidence-note">{{Math.round(updateProgress.percentage)}}% · {{updateProgress.stage==="downloading"?formatDownloadSpeed(updateProgress.speed)+" · "+updateRemainingLabel():"下载完成后会自动校验、替换程序并重新启动。"}}</div>
+<div class="evidence-note">{{Math.round(updateProgress.percentage)}}% · {{updateProgress.stage==="downloading"?formatDownloadSpeed(updateProgress.speed)+" · "+updateRemainingLabel():"下载完成后会自动校验、替换程序并重新启动。"}}</div><button class="cancel-button" :disabled="updateCancelling||updateProgress.stage==='launching'||updateProgress.stage==='ready'" @click="cancelUpdate">{{updateCancelling?"正在取消…":"取消更新"}}</button>
 </div>
 </div>
 <div v-else-if="updateInfo&&updateInfo.hasRelease" class="save-message">{{updateInfo.currentNewer?"当前版本高于 GitHub 最新正式版本":"当前已是最新正式版本"}}（{{updateInfo.latestVersion}}）。</div>
