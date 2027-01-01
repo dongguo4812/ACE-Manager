@@ -69,7 +69,8 @@ func (s *Service) appendPriorityHistoryEvent(pid uint32, processName, detail str
 func(s *Service)StartProcessMonitor()error{
  s.monitorMu.Lock()
  if s.processMonitor!=nil{s.monitorMu.Unlock();return fmt.Errorf("进程监控已经启动")}
- s.monitorStatus=ProcessMonitorStatus{State:"starting",StartedAt:time.Now().UTC().Format(time.RFC3339Nano),Events:[]processwatch.Event{},ActiveProcesses:[]processwatch.Event{}}
+ sequence:=s.monitorStatus.Sequence
+ s.monitorStatus=ProcessMonitorStatus{State:"starting",StartedAt:time.Now().UTC().Format(time.RFC3339Nano),Sequence:sequence,Events:[]processwatch.Event{},ActiveProcesses:[]processwatch.Event{}}
  s.monitorMu.Unlock()
  monitor,err:=elevation.StartProcessMonitor(context.Background(),func(event processwatch.Event){
   if event.Type=="diagnostic"{if event.ProcessName=="ACE-AutoStart"{if strings.Contains(event.Detail,"失败")||strings.Contains(event.Detail,"无法定位"){s.logger.Warn("游戏盘 ACE 自动启动异常","detail",event.Detail)}else{s.logger.Info("游戏盘 ACE 自动启动状态","detail",event.Detail)}}else{s.logger.Warn("进程监控诊断信息","detail",event.Detail)};return}
