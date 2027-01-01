@@ -449,9 +449,11 @@ func (s *UpdateService) downloadAndVerify(ctx context.Context, destination strin
 		return fmt.Errorf("没有可用的更新下载源：%w", probeErr)
 	}
 	var failures []string
+	firstCandidate := true
 	for _, candidate := range candidates {
 		if err := ctx.Err(); err != nil { return err }
-		_ = os.Remove(partialPath)
+		if !firstCandidate { _ = os.Remove(partialPath) }
+		firstCandidate = false
 		s.progressDownloaded.Store(0)
 		s.progressStartedAt.Store(time.Now().UnixNano())
 		if logger := s.log(); logger != nil {
