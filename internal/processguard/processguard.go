@@ -17,6 +17,7 @@ type Process struct {
 	ParentName string `json:"parentName,omitempty"`
 	ParentPath string `json:"parentPath,omitempty"`
 	CreationTime uint64 `json:"creationTime"`
+	EventType string `json:"eventType,omitempty"`
 }
 
 type Rule struct {
