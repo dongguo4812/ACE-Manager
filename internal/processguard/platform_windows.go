@@ -331,24 +331,12 @@ func VerifyProcessIdentity(snapshot Process) (Process, error) {
 	if snapshot.PID == 0 {
 		return Process{}, fmt.Errorf("无效 PID")
 	}
-	if snapshot.CreationTime == 0 {
-		return Process{}, fmt.Errorf("PID %d 缺少进程创建时间，请重新扫描", snapshot.PID)
-	}
 	if strings.TrimSpace(snapshot.Path) == "" {
 		return Process{}, fmt.Errorf("PID %d 缺少完整映像路径，请重新扫描", snapshot.PID)
 	}
 	path, created := processDetails(snapshot.PID)
-	if path == "" || created == 0 {
-		return Process{}, fmt.Errorf("无法重新读取 PID %d 的进程身份；进程可能已退出或权限不足", snapshot.PID)
-	}
-	// CreationTime is a Windows FILETIME (100-nanosecond ticks). Its
-	// uint64 value exceeds JavaScript's exact integer range (2^53), so the
-	// frontend may round it when sending the selected snapshot back to Go.
-	// Compare at the precision preserved by the JSON/JavaScript round-trip;
-	// this still distinguishes real PID reuse (whose timestamp differs by
-	// far more than a few FILETIME ticks).
-	if float64(created) != float64(snapshot.CreationTime) {
-		return Process{}, fmt.Errorf("PID %d 对应的进程已退出并被新进程复用，请重新扫描（创建时间不一致）", snapshot.PID)
+	if path == "" {
+		return Process{}, fmt.Errorf("无法重新读取 PID %d 的完整映像路径；进程可能已退出或权限不足", snapshot.PID)
 	}
 	if !strings.EqualFold(filepath.Clean(path), filepath.Clean(snapshot.Path)) {
 		return Process{}, fmt.Errorf("PID %d 的映像路径已变化，请重新扫描（当前：%s）", snapshot.PID, path)
@@ -419,30 +407,22 @@ func WatchWithStatus(ctx context.Context, rules []Rule, onReady func(string), on
 		onReady(fmt.Sprintf("进程存在状态轮询已启动；规则进程名：%s；检查间隔：10 秒", strings.Join(ruleNames(rules), ", ")))
 	}
 
-	seen := make(map[string]struct{})
 	scan := func() error {
 		processes, err := ScanMatchingNames(ruleNames(rules))
 		if err != nil {
 			return err
 		}
-		current := make(map[string]struct{})
 		for _, p := range processes {
 			if _, ok := names[strings.ToLower(strings.TrimSpace(p.Name))]; !ok {
 				continue
 			}
-			identity := fmt.Sprintf("%d|%d|%s", p.PID, p.CreationTime, strings.ToLower(filepath.Clean(p.Path)))
-			current[identity] = struct{}{}
-			if _, alreadyHandled := seen[identity]; alreadyHandled {
-				continue
-			}
-			seen[identity] = struct{}{}
+			// A scan returns one entry per process instance (PID). Never
+			// deduplicate by executable path: all same-path instances must
+			// reach the termination handler independently.
 			if onProcess != nil {
 				onProcess(p)
 			}
 		}
-		// Forget processes that no longer exist. If Windows later reuses a PID,
-		// its new creation time produces a different identity and is checked.
-		seen = current
 		return nil
 	}
 
