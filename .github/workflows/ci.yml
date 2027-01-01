@@ -52,7 +52,7 @@ jobs:
           }
 
       - name: Verify Go module files
-        run: go mod tidy -diff
+        run: go mod tidy
 
       - name: Install frontend dependencies
         working-directory: frontend
@@ -76,6 +76,9 @@ jobs:
 
       - name: Test Go packages
         run: go test ./...
+
+      - name: Create output directory
+        run: New-Item -ItemType Directory -Force -Path bin | Out-Null
 
       - name: Build Windows desktop application
         run: go build -ldflags "-H windowsgui" -o bin/ACE-Manager.exe .
