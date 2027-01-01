@@ -251,13 +251,8 @@ func serveHelper(conn net.Conn, eventConn net.Conn) error {
 	defer func(){cancelHelper();_ = eventConn.Close();<-writerDone}()
 	decoder := json.NewDecoder(reader)
 	encoder := json.NewEncoder(conn)
-	events := make(chan processwatch.Event, 2048)
 	var monitor *processwatch.Monitor
 	var guardCancel context.CancelFunc
-	guardEvents := make(chan processguard.Process, 2048)
-	guardDiagnostics := make(chan string, 256)
-	var guardErrMu sync.Mutex
-	guardErr := ""
 
 	for {
 		var req request
@@ -284,7 +279,6 @@ func serveHelper(conn net.Conn, eventConn net.Conn) error {
 			sessionGeneration := uint64(0)
 			sendDiagnostic := func(detail string) {
 				event := processwatch.Event{Type: "diagnostic", ProcessName: "ACE-AutoStart", ProcessID: 1, Timestamp: time.Now().UTC().Format(time.RFC3339Nano), Detail: detail}
-				select { case events <- event: default: }
 				emit(helperEvent{Type:"monitor",Events:[]processwatch.Event{event}})
 			}
 			var startErr error
@@ -352,7 +346,6 @@ func serveHelper(conn net.Conn, eventConn net.Conn) error {
 					sendDiagnostic("检测到 RiotClientServices.exe，已请求启动对应游戏目录 ACE: " + targetPath)
 	}(generation, triggerEvent)
 				}
-				select { case events <- event: default: }
 				emit(helperEvent{Type:"monitor",Events:[]processwatch.Event{event}})
 			}, func(watchErr error) {
 				event := processwatch.Event{Type: "diagnostic", ProcessName: "ACE-WMI", ProcessID: 1, Timestamp: time.Now().UTC().Format(time.RFC3339Nano), Detail: watchErr.Error()}
@@ -362,10 +355,6 @@ func serveHelper(conn net.Conn, eventConn net.Conn) error {
 			if startErr != nil {
 				res.OK = false
 				res.Error = startErr.Error()
-			}
-		case "monitor_poll":
-			for len(events) > 0 && len(res.Events) < 256 {
-				res.Events = append(res.Events, <-events)
 			}
 		case "monitor_stop":
 			if monitor != nil {
@@ -395,42 +384,22 @@ func serveHelper(conn net.Conn, eventConn net.Conn) error {
 			}
 			guardCtx, cancel := context.WithCancel(context.Background())
 			guardCancel = cancel
-			guardErrMu.Lock()
-			guardErr = ""
-			guardErrMu.Unlock()
 			startMessage:=fmt.Sprintf("管理员辅助进程已接受进程存在状态监控请求；规则数=%d",len(req.Rules))
 			select {case guardDiagnostics<-startMessage:default:}
 			emit(helperEvent{Type:"guard_diagnostic",GuardDiagnostics:[]string{startMessage}})
 			go func(rules []processguard.Rule) {
 				err := processguard.WatchWithStatus(guardCtx, rules, func(message string) {
-					select { case guardDiagnostics <- message: default: }
 					emit(helperEvent{Type:"guard_diagnostic",GuardDiagnostics:[]string{message}})
 				}, func(p processguard.Process) {
 					// Never silently discard a process-start event: wait for the next poll,
 					// unless the watcher is being stopped.
-					select {case guardEvents<-p:case <-guardCtx.Done():}
 					emit(helperEvent{Type:"guard_process",GuardEvents:[]processguard.Process{p}})
 				})
 				if err != nil && guardCtx.Err() == nil {
-					guardErrMu.Lock()
-					guardErr = err.Error()
-					guardErrMu.Unlock()
 					message:="进程存在状态监控已退出："+err.Error()
-					select {case guardDiagnostics<-message:default:}
 					emit(helperEvent{Type:"guard_error",GuardError:err.Error(),GuardDiagnostics:[]string{message}})
 				}
 			}(append([]processguard.Rule(nil), req.Rules...))
-		case "guard_poll":
-			for len(guardEvents) > 0 && len(res.GuardEvents) < 256 {
-				res.GuardEvents = append(res.GuardEvents, <-guardEvents)
-			}
-			for len(guardDiagnostics) > 0 && len(res.GuardDiagnostics) < 128 {
-				res.GuardDiagnostics = append(res.GuardDiagnostics, <-guardDiagnostics)
-			}
-			guardErrMu.Lock()
-			res.GuardError = guardErr
-			guardErr = ""
-			guardErrMu.Unlock()
 		case "guard_stop":
 			if guardCancel != nil {
 				guardCancel()
@@ -621,7 +590,11 @@ func dispatchHelperEvent(event helperEvent){
 	for _,h:=range items{
 		switch event.Type{
 		case "monitor": for _,v:=range event.Events{if h.process!=nil{h.process(v)}}
-		case "guard_process": for _,v:=range event.GuardEvents{if h.guardProcess!=nil{h.guardProcess(v)}}
+		case "guard_process":
+			for _,v:=range event.GuardEvents{
+				if h.diagnostic!=nil{h.diagnostic(fmt.Sprintf("主程序收到进程存在监控结果：%s PID=%d ParentPID=%d Path=%s CreationTime=%d",v.Name,v.PID,v.ParentPID,v.Path,v.CreationTime))}
+				if h.guardProcess!=nil{h.guardProcess(v)}
+			}
 		case "guard_diagnostic": for _,v:=range event.GuardDiagnostics{if h.diagnostic!=nil{h.diagnostic(v)}}
 		case "guard_error":
 			for _,v:=range event.GuardDiagnostics{if h.diagnostic!=nil{h.diagnostic(v)}}
