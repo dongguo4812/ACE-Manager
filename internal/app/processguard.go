@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/dongguo4812/ACE-Manager/internal/elevation"
@@ -112,42 +113,17 @@ func (s *Service) startProcessGuardLocked() {
 		return
 	}
 	rules := append([]processguard.Rule(nil), s.guardStatus.Rules...)
-	handler := func(p processguard.Process) {
-		// Rules are matched only by normalized full executable path.
-		// Do not stop at the first same-name rule: multiple directories may
-		// contain executables with the same basename.
-		var matchedRule *processguard.Rule
-		for i := range rules {
-			if processguard.Match(rules[i], p, processguard.Process{}) {
-				matchedRule = &rules[i]
-				break
-			}
-		}
-		if matchedRule == nil {
-			return
-		}
+	type guardInstanceKey struct { pid uint32; creationTime uint64 }
+	type guardPending struct { exited chan struct{}; once sync.Once }
+	var pendingMu sync.Mutex
+	pending := make(map[guardInstanceKey]*guardPending)
 
-		s.logger.Info("进程存在监控发现规则进程", "name", p.Name, "pid", p.PID, "parent_pid", p.ParentPID, "path", p.Path, "creation_time", p.CreationTime)
+	recordResult := func(p processguard.Process, result, detail string) {
 		record := processguard.Record{
 			Timestamp: time.Now().UTC().Format(time.RFC3339Nano),
 			Name: p.Name, PID: p.PID, ParentPID: p.ParentPID,
 			ParentName: p.ParentName, Path: p.Path,
-		}
-		switch {
-		case p.Path == "":
-			record.Result = "失败"
-			record.Detail = "已发现目标进程，但无法读取完整映像路径"
-		case processguard.IsProtected(p.Name):
-			record.Result = "拒绝"
-			record.Detail = "核心进程保护"
-		default:
-			if killErr := elevation.TerminateProcess(p.PID, p.Path); killErr != nil {
-				record.Result = "失败"
-				record.Detail = killErr.Error()
-			} else {
-				record.Result = "已结束"
-				record.Detail = "进程存在监控发现后已结束"
-			}
+			Result: result, Detail: detail,
 		}
 		s.guardMu.Lock()
 		s.guardStatus.History = append(s.guardStatus.History, record)
@@ -158,7 +134,105 @@ func (s *Service) startProcessGuardLocked() {
 			s.logger.Error("保存进程拦截历史失败", "error", saveErr)
 		}
 		s.guardMu.Unlock()
-		s.logger.Info("进程启动限制处理结果", "name", p.Name, "pid", p.PID, "parent_pid", p.ParentPID, "path", p.Path, "result", record.Result, "detail", record.Detail)
+		s.logger.Info("进程启动限制处理结果", "name", p.Name, "pid", p.PID, "path", p.Path, "result", result, "detail", detail)
+	}
+
+	handler := func(p processguard.Process) {
+		key := guardInstanceKey{pid:p.PID, creationTime:p.CreationTime}
+		if p.EventType == "stop" {
+			pendingMu.Lock()
+			if state := pending[key]; state != nil {
+				state.once.Do(func(){ close(state.exited) })
+			}
+			pendingMu.Unlock()
+			return
+		}
+		if p.EventType != "start" {
+			return
+		}
+
+		matched := false
+		for i := range rules {
+			if processguard.Match(rules[i], p, processguard.Process{}) {
+				matched = true
+				break
+			}
+		}
+		if !matched { return }
+		s.logger.Info("WMI 监听到规则进程启动", "name", p.Name, "pid", p.PID, "path", p.Path, "creation_time", p.CreationTime)
+
+		if p.Path == "" || p.CreationTime == 0 {
+			recordResult(p, "失败", "已监听到目标进程，但无法读取完整映像路径或创建时间，无法安全确认进程身份")
+			return
+		}
+		if processguard.IsProtected(p.Name) {
+			recordResult(p, "拒绝", "核心进程保护")
+			return
+		}
+
+		state := &guardPending{exited:make(chan struct{})}
+		pendingMu.Lock()
+		if pending[key] != nil {
+			pendingMu.Unlock()
+			return
+		}
+		pending[key] = state
+		pendingMu.Unlock()
+
+		go func() {
+			result, detail := "失败", "达到最大重试次数后进程仍未退出"
+			attempts := 0
+			for {
+				select {
+				case <-state.exited:
+					result, detail = "已结束", "收到 WMI 进程退出事件，已确认目标进程退出"
+					goto finished
+				default:
+				}
+
+				attempts++
+				if killErr := elevation.TerminateProcess(p.PID, p.Path, p.CreationTime); killErr != nil {
+					s.logger.Warn("关闭目标进程请求失败", "pid", p.PID, "attempt", attempts, "error", killErr)
+				} else {
+					s.logger.Info("已向目标进程发送关闭请求，等待退出确认", "pid", p.PID, "attempt", attempts)
+				}
+
+				timer := time.NewTimer(10 * time.Second)
+				select {
+				case <-state.exited:
+					if !timer.Stop() { <-timer.C }
+					result, detail = "已结束", "收到 WMI 进程退出事件，已确认目标进程退出"
+					goto finished
+				case <-timer.C:
+				}
+
+				running, checkErr := elevation.IsProcessRunning(p.PID, p.Path, p.CreationTime)
+				if checkErr == nil && !running {
+					result, detail = "已结束", "进程退出事件未及时送达；10 秒身份检查已确认原进程退出"
+					goto finished
+				}
+				if checkErr != nil {
+					s.logger.Warn("检查目标进程退出状态失败", "pid", p.PID, "attempt", attempts, "error", checkErr)
+					detail = "无法确认进程退出状态: " + checkErr.Error()
+				} else {
+					detail = "目标进程仍在运行"
+				}
+				if attempts >= 4 {
+					if checkErr != nil {
+						detail = "初次关闭及三次重试后仍无法确认进程退出: " + checkErr.Error()
+					} else {
+						detail = "初次关闭及三次重试后，目标进程仍在运行"
+					}
+					goto finished
+				}
+			}
+
+		finished:
+			pendingMu.Lock()
+			if pending[key] == state { delete(pending, key) }
+			pendingMu.Unlock()
+			recordResult(p, result, detail)
+		}()
 	}
 	err := s.guard.Start(context.Background(), rules, func(ctx context.Context, rules []processguard.Rule, onProcess func(processguard.Process)) error {
 		s.logger.Info("正在请求管理员辅助进程启动进程存在状态监控", "rule_count", len(rules), "rules", rules)
