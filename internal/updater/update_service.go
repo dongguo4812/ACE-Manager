@@ -389,22 +389,11 @@ func (s *UpdateService) downloadAndVerify(destination string) error {
 	s.progressStartedAt.Store(time.Now().UnixNano())
 	s.progressStage.Store("downloading")
 
-	// Try a commonly reachable GitHub download proxy first, then fall back to
-	// the official GitHub URL. The payload is accepted only if its SHA256
-	// matches the checksum fetched directly from GitHub.
-	downloadURLs := []string{"https://ghproxy.net/" + s.asset.BrowserDownloadURL, s.asset.BrowserDownloadURL}
-	var downloadErr error
-	for i, downloadURL := range downloadURLs {
-		if i == 1 && s.progressDownloaded.Load() >= s.asset.Size { break }
-		if err := s.downloadUpdateSource(partialPath, downloadURL, s.asset.Size); err != nil {
-			downloadErr = fmt.Errorf("下载源 %d 失败：%w", i+1, err)
-			if logger := s.log(); logger != nil { logger.Warn("update download source failed; trying fallback", "source", i+1, "downloaded", fileSize(partialPath), "error", err) }
-			continue
-		}
-		downloadErr = nil
-		break
+	// Download update packages directly from the canonical GitHub Release URL.
+	// SHA256 verification below remains mandatory before the package is accepted.
+	if err := s.downloadUpdateSource(partialPath, s.asset.BrowserDownloadURL, s.asset.Size); err != nil {
+		return fmt.Errorf("从 GitHub 官方源下载更新包失败：%w", err)
 	}
-	if downloadErr != nil { return fmt.Errorf("所有更新下载源均失败：%w", downloadErr) }
 
 	s.progressStage.Store("verifying")
 	file, err := os.Open(partialPath)
