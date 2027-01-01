@@ -5,6 +5,25 @@ import (
 	"testing"
 )
 
+func TestProcessNameFilter(t *testing.T) {
+	filter := processNameFilter([]string{" SGuard64.exe ", "LolAlCoach.exe", ""})
+	if !matchesProcessName(filter, "sguard64.exe") {
+		t.Fatal("filter should match executable names case-insensitively")
+	}
+	if !matchesProcessName(filter, "LolAlCoach.exe") {
+		t.Fatal("filter should match configured executable names")
+	}
+	if matchesProcessName(filter, "not-configured.exe") {
+		t.Fatal("filter should reject names that are not configured")
+	}
+	if !matchesProcessName(nil, "any.exe") {
+		t.Fatal("nil filter should preserve full-scan behavior")
+	}
+	if matchesProcessName(processNameFilter([]string{}), "any.exe") {
+		t.Fatal("empty configured filter should match no processes")
+	}
+}
+
 func TestProtectedCoreProcesses(t *testing.T) {
 	for _,name:=range []string{"LeagueClient.exe","LeagueClientUx.exe","League of Legends.exe","RiotClientServices.exe","TFTTencentClient.exe","TFTTencentClient-Win64-Shipping.exe","SGuard64.exe","SGuardSvc64.exe"} {
 		if !IsProtected(name) { t.Errorf("%s should be protected",name) }
