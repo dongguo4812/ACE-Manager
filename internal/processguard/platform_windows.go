@@ -185,6 +185,13 @@ func scanWMIProcesses(filter map[string]struct{}) ([]Process, error) {
 		obj := item.ToIDispatch()
 		if obj == nil { item.Clear(); continue }
 		name := getString(obj, "Name")
+		path := ""
+		if filter != nil && name == "" {
+			path = getString(obj, "ExecutablePath")
+			if path != "" {
+				name = filepath.Base(path)
+			}
+		}
 		if !matchesProcessName(filter, name) {
 			item.Clear()
 			obj.Release()
@@ -192,7 +199,9 @@ func scanWMIProcesses(filter map[string]struct{}) ([]Process, error) {
 		}
 		pid := getUint(obj, "ProcessId")
 		parentPID := getUint(obj, "ParentProcessId")
-		path := getString(obj, "ExecutablePath")
+		if path == "" {
+			path = getString(obj, "ExecutablePath")
+		}
 		item.Clear()
 		obj.Release()
 		if pid == 0 { continue }
