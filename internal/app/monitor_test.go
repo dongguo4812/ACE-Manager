@@ -9,8 +9,10 @@ import (
 
 func TestMonitorEventSequenceIncrements(t *testing.T) {
  service := &Service{monitorStatus: ProcessMonitorStatus{}}
+ service.monitorMu.Lock()
  first := service.appendMonitorEventLocked(processwatch.Event{Type:"start", ProcessID:10})
  second := service.appendMonitorEventLocked(processwatch.Event{Type:"stop", ProcessID:10})
+ service.monitorMu.Unlock()
  if first.Sequence != 1 || second.Sequence != 2 {
   t.Fatalf("event sequences = %d, %d; want 1, 2", first.Sequence, second.Sequence)
  }
