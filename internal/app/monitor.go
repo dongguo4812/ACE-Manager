@@ -21,6 +21,35 @@ func appendRecentMonitorEvent(status *ProcessMonitorStatus, event processwatch.E
  }
 }
 
+// appendMonitorEventLocked records an event and assigns its monotonically increasing sequence.
+// The caller must hold monitorMu.
+func (s *Service) appendMonitorEventLocked(event processwatch.Event) ProcessMonitorUpdate {
+	s.monitorStatus.Sequence++
+	appendRecentMonitorEvent(&s.monitorStatus, event)
+	copyOfEvent := event
+	return ProcessMonitorUpdate{Sequence: s.monitorStatus.Sequence, Event: &copyOfEvent}
+}
+
+// emitMonitorUpdate publishes an update after monitorMu has been released.
+func (s *Service) emitMonitorUpdate(update ProcessMonitorUpdate) {
+	s.monitorMu.RLock()
+	emitter := s.monitorEventEmitter
+	s.monitorMu.RUnlock()
+	if emitter != nil {
+		emitter(update)
+	}
+}
+
+// emitMonitorState publishes lifecycle changes that do not represent process events.
+func (s *Service) emitMonitorState(state, message string) {
+	s.monitorMu.RLock()
+	emitter := s.monitorEventEmitter
+	s.monitorMu.RUnlock()
+	if emitter != nil {
+		emitter(ProcessMonitorUpdate{State: state, Error: message})
+	}
+}
+
 // appendPriorityHistoryEvent 将自动优先级变更写入进程监控事件历史。
 func (s *Service) appendPriorityHistoryEvent(pid uint32, processName, detail string) {
  event := processwatch.Event{
@@ -31,8 +60,9 @@ func (s *Service) appendPriorityHistoryEvent(pid uint32, processName, detail str
   Detail: detail,
  }
  s.monitorMu.Lock()
- appendRecentMonitorEvent(&s.monitorStatus, event)
+ update := s.appendMonitorEventLocked(event)
  s.monitorMu.Unlock()
+ s.emitMonitorUpdate(update)
 }
 
 // StartProcessMonitor 启动 Windows WMI 进程生命周期观察。
@@ -45,13 +75,15 @@ func(s *Service)StartProcessMonitor()error{
   if event.Type=="diagnostic"{if event.ProcessName=="ACE-AutoStart"{if strings.Contains(event.Detail,"失败")||strings.Contains(event.Detail,"无法定位"){s.logger.Warn("游戏盘 ACE 自动启动异常","detail",event.Detail)}else{s.logger.Info("游戏盘 ACE 自动启动状态","detail",event.Detail)}}else{s.logger.Warn("进程监控诊断信息","detail",event.Detail)};return}
   if event.Type=="ready"{
   s.monitorMu.Lock();s.monitorStatus.State="running";s.monitorMu.Unlock()
+  s.emitMonitorState("running", "")
   s.logger.Info("WMI 进程监听订阅已就绪","listener_pid",event.ProcessID)
   return
   }
   s.monitorMu.Lock()
-  appendRecentMonitorEvent(&s.monitorStatus, event)
+  update := s.appendMonitorEventLocked(event)
   applyProcessEvent(&s.monitorStatus,event)
   s.monitorMu.Unlock()
+  s.emitMonitorUpdate(update)
   if event.Type=="stop" {
    if strings.EqualFold(event.ProcessName,"SGuard64.exe") { s.cleanupExitedPriorityRecord(event) }
   } else if (event.Type=="start"||event.Type=="snapshot") && strings.EqualFold(event.ProcessName,"SGuard64.exe") && strings.TrimSpace(event.ExecutablePath)!="" {
@@ -63,10 +95,11 @@ func(s *Service)StartProcessMonitor()error{
   s.logger.Info("捕获进程生命周期事件","event_type",event.Type,"process_name",event.ProcessName,"pid",event.ProcessID,"parent_pid",event.ParentProcessID,"path",event.ExecutablePath,"timestamp",event.Timestamp)
  },func(watchErr error){
   s.monitorMu.Lock();s.monitorStatus.Error=watchErr.Error();s.monitorStatus.State="error";s.monitorMu.Unlock()
+  s.emitMonitorState("error", watchErr.Error())
   s.logger.Error("进程监听器异常","error",watchErr)
   s.restoreTFTClientPriorities()
  })
- if err!=nil{s.monitorMu.Lock();s.monitorStatus.State="error";s.monitorStatus.Error=err.Error();s.monitorMu.Unlock();s.logger.Error("启动进程监控失败","error",err);return err}
+ if err!=nil{s.monitorMu.Lock();s.monitorStatus.State="error";s.monitorStatus.Error=err.Error();s.monitorMu.Unlock();s.emitMonitorState("error", err.Error());s.logger.Error("启动进程监控失败","error",err);return err}
  s.monitorMu.Lock();s.processMonitor=monitor;s.monitorMu.Unlock()
  s.logger.Info("进程生命周期监控已启动","mechanism","WMI Win32_ProcessStartTrace/StopTrace")
  return nil
@@ -84,11 +117,12 @@ func(s *Service)GetProcessMonitorStatus()ProcessMonitorStatus{
 // StopProcessMonitor 停止 WMI 事件订阅并等待原生监听线程退出。
 func(s *Service)StopProcessMonitor()error{
  s.monitorMu.Lock();monitor:=s.processMonitor
- if monitor==nil{s.monitorStatus.State="stopped";s.monitorMu.Unlock();s.restoreTFTClientPriorities();s.monitorMu.Lock();s.monitorStatus.ActiveProcesses=[]processwatch.Event{};s.monitorMu.Unlock();return nil}
+ if monitor==nil{s.monitorStatus.State="stopped";s.monitorMu.Unlock();s.restoreTFTClientPriorities();s.monitorMu.Lock();s.monitorStatus.ActiveProcesses=[]processwatch.Event{};s.monitorMu.Unlock();s.emitMonitorState("stopped", "");return nil}
  s.monitorStatus.State="stopping";s.monitorMu.Unlock()
  monitor()
  s.restoreTFTClientPriorities()
  s.monitorMu.Lock();s.processMonitor=nil;s.monitorStatus.State="stopped";s.monitorStatus.ActiveProcesses=[]processwatch.Event{};s.monitorMu.Unlock()
+ s.emitMonitorState("stopped", "")
  s.logger.Info("进程生命周期监控已停止")
  return nil
 }
@@ -369,9 +403,12 @@ func(s *Service)removeConfirmedExitedProcess(target processwatch.Event) {
   stopped.Type = "stop"
   stopped.Timestamp = time.Now().UTC().Format(time.RFC3339Nano)
   applyProcessEvent(&s.monitorStatus, stopped)
-  appendRecentMonitorEvent(&s.monitorStatus, stopped)
+  update := s.appendMonitorEventLocked(stopped)
+  s.monitorMu.Unlock()
+  s.emitMonitorUpdate(update)
+ } else {
+  s.monitorMu.Unlock()
  }
- s.monitorMu.Unlock()
  if found { s.cleanupExitedPriorityRecord(processwatch.Event{Type:"stop", ProcessID:target.ProcessID, ProcessName:target.ProcessName, Timestamp:time.Now().UTC().Format(time.RFC3339Nano)}) }
 }
 
