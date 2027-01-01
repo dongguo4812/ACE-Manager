@@ -61,15 +61,25 @@ type pgSystemProcessInformation struct {
 }
 
 func Scan() ([]Process, error) {
+	return scanProcesses(nil)
+}
+
+// ScanMatchingNames returns detailed information only for processes whose
+// executable names are in names. It is intended for rule-based monitoring.
+func ScanMatchingNames(names []string) ([]Process, error) {
+	return scanProcesses(processNameFilter(names))
+}
+
+func scanProcesses(filter map[string]struct{}) ([]Process, error) {
 	// WMI provides an independent enumeration path. It is intentionally used
 	// first so a malformed/partial native information buffer cannot silently
 	// reduce the visible list to one process.
-	processes, wmiErr := scanWMIProcesses()
-	if wmiErr == nil && len(processes) > 0 {
+	processes, wmiErr := scanWMIProcesses(filter)
+	if wmiErr == nil && (len(processes) > 0 || filter != nil) {
 		return processes, nil
 	}
-	native, nativeErr := scanNativeProcesses()
-	if nativeErr == nil && len(native) > 0 {
+	native, nativeErr := scanNativeProcesses(filter)
+	if nativeErr == nil && (len(native) > 0 || filter != nil) {
 		return native, nil
 	}
 	if wmiErr != nil && nativeErr != nil {
@@ -81,7 +91,7 @@ func Scan() ([]Process, error) {
 	return native, nativeErr
 }
 
-func scanNativeProcesses() ([]Process, error) {
+func scanNativeProcesses(filter map[string]struct{}) ([]Process, error) {
 	buffer, err := querySystemProcessInformation()
 	if err != nil {
 		return nil, err
@@ -104,7 +114,7 @@ func scanNativeProcesses() ([]Process, error) {
 		name := processImageName(entry.ImageName, base, end)
 		created := uint64(entry.CreateTime)
 
-		if pid != 0 {
+		if pid != 0 && (filter == nil || name == "" || matchesProcessName(filter, name)) {
 			path, pathCreated := processDetailsWithBuffer(pid, pathBuffer)
 			if path != "" {
 				name = filepath.Base(path)
@@ -115,10 +125,12 @@ func scanNativeProcesses() ([]Process, error) {
 			if name == "" {
 				name = fmt.Sprintf("PID %d", pid)
 			}
-			out = append(out, Process{
-				PID: pid, ParentPID: parentPID, Name: name,
-				Path: path, CreationTime: created,
-			})
+			if matchesProcessName(filter, name) {
+				out = append(out, Process{
+					PID: pid, ParentPID: parentPID, Name: name,
+					Path: path, CreationTime: created,
+				})
+			}
 		}
 
 		next := entry.NextEntryOffset
@@ -133,7 +145,7 @@ func scanNativeProcesses() ([]Process, error) {
 	return out, nil
 }
 
-func scanWMIProcesses() ([]Process, error) {
+func scanWMIProcesses(filter map[string]struct{}) ([]Process, error) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	if err := ole.CoInitializeEx(0, ole.COINIT_MULTITHREADED); err != nil {
@@ -173,6 +185,11 @@ func scanWMIProcesses() ([]Process, error) {
 		obj := item.ToIDispatch()
 		if obj == nil { item.Clear(); continue }
 		name := getString(obj, "Name")
+		if !matchesProcessName(filter, name) {
+			item.Clear()
+			obj.Release()
+			continue
+		}
 		pid := getUint(obj, "ProcessId")
 		parentPID := getUint(obj, "ParentProcessId")
 		path := getString(obj, "ExecutablePath")
@@ -193,7 +210,7 @@ func scanWMIProcesses() ([]Process, error) {
 		}
 		out = append(out, Process{PID: pid, ParentPID: parentPID, Name: name, Path: path, CreationTime: created})
 	}
-	if len(out) == 0 { return nil, fmt.Errorf("WMI 查询到 %d 个条目，但未能读取任何有效 PID", count) }
+	if len(out) == 0 && filter == nil { return nil, fmt.Errorf("WMI 查询到 %d 个条目，但未能读取任何有效 PID", count) }
 	return out, nil
 }
 
@@ -339,8 +356,8 @@ func Watch(ctx context.Context, rules []Rule, onProcess func(Process)) error {
 // WatchWithStatus reports readiness only after the WMI event subscription is created.
 func WatchWithStatus(ctx context.Context, rules []Rule, onReady func(string), onProcess func(Process)) error {
 	// This is a presence monitor, not a process-start event subscription.
-	// Scan immediately so processes that were already running when monitoring
-	// began are handled, then repeat the scan at a steady interval.
+	// Scan only configured executable names, and do so immediately so processes
+	// that were already running when monitoring began are handled.
 	names := make(map[string]struct{}, len(rules))
 	for _, rule := range rules {
 		names[strings.ToLower(strings.TrimSpace(rule.Name))] = struct{}{}
@@ -354,7 +371,7 @@ func WatchWithStatus(ctx context.Context, rules []Rule, onReady func(string), on
 
 	seen := make(map[string]struct{})
 	scan := func() error {
-		processes, err := Scan()
+		processes, err := ScanMatchingNames(ruleNames(rules))
 		if err != nil {
 			return err
 		}
