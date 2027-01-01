@@ -442,7 +442,7 @@ func WatchWithStatus(ctx context.Context, rules []Rule, onReady func(string), on
 		paths = append(paths, rule.Path)
 	}
 	pathFilter := processPathFilter(paths)
-	if len(names) == 0 {
+	if len(pathFilter) == 0 {
 		return fmt.Errorf("进程拦截规则为空")
 	}
 
