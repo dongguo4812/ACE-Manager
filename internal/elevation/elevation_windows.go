@@ -445,7 +445,7 @@ func serveHelper(conn net.Conn, eventConn net.Conn) error {
 		case "process_terminate":
 			if err := enableDebugPrivilege(); err != nil { res.OK=false; res.Error=err.Error(); break }
 			if req.PID==0 || strings.TrimSpace(req.Path)=="" || req.CreationTime==0 { res.OK=false; res.Error="目标进程 PID、创建时间或完整映像路径无效"; break }
-			h,_,openErr:=kernel32.NewProc("OpenProcess").Call(0x0001|0x1000,0,uintptr(req.PID))
+			h,_,openErr:=kernel32.NewProc("OpenProcess").Call(0x00100000|0x0001|0x1000,0,uintptr(req.PID))
 			if h==0 { res.OK=false; res.Error=fmt.Sprintf("打开目标进程失败: %v",openErr); break }
 			exited,waitErr:=processHandleExited(h)
 			if waitErr!=nil { procCloseHandle.Call(h); res.OK=false; res.Error=fmt.Sprintf("检查目标进程退出状态失败: %v",waitErr); break }
