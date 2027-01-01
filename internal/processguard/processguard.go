@@ -138,6 +138,14 @@ func IsProtected(name string) bool {
 	}
 }
 
+// isDifferentProcessInstance reports whether a PID currently identifies a
+// different process than the instance cached for a WMI stop event. A zero
+// creation time means the current instance could not be queried; the stop
+// notification itself remains authoritative for the cached PID/name.
+func isDifferentProcessInstance(cached Process, currentCreation uint64) bool {
+	return currentCreation != 0 && currentCreation != cached.CreationTime
+}
+
 func Match(rule Rule,p Process,parent Process) bool {
 	// A rule identifies only the executable image. Parent identity is descriptive
 	// metadata and must never prevent an exact image-path match.
