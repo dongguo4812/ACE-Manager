@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 	"syscall"
 	"time"
@@ -145,7 +146,47 @@ func scanNativeProcesses(filter map[string]struct{}) ([]Process, error) {
 	return out, nil
 }
 
+func buildWMIProcessQuery(filter map[string]struct{}) (string, error) {
+	const base = "SELECT Name, ProcessId, ParentProcessId, ExecutablePath FROM Win32_Process"
+	if filter == nil {
+		return base, nil
+	}
+	if len(filter) == 0 {
+		return "", nil
+	}
+
+	names := make([]string, 0, len(filter))
+	for name := range filter {
+		name = strings.TrimSpace(name)
+		if name != "" {
+			names = append(names, name)
+		}
+	}
+	if len(names) == 0 {
+		return "", nil
+	}
+	sort.Strings(names)
+
+	conditions := make([]string, 0, len(names))
+	for _, name := range names {
+		// WQL treats backslash as its escape character, including inside
+		// single-quoted string literals.
+		name = strings.ReplaceAll(name, `\\`, `\\\\`)
+		name = strings.ReplaceAll(name, `'`, `\\'`)
+		conditions = append(conditions, "Name = '"+name+"'")
+	}
+	return base + " WHERE (" + strings.Join(conditions, " OR ") + ")", nil
+}
+
 func scanWMIProcesses(filter map[string]struct{}) ([]Process, error) {
+	query, err := buildWMIProcessQuery(filter)
+	if err != nil {
+		return nil, err
+	}
+	if filter != nil && query == "" {
+		return []Process{}, nil
+	}
+
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	if err := ole.CoInitializeEx(0, ole.COINIT_MULTITHREADED); err != nil {
@@ -166,7 +207,7 @@ func scanWMIProcesses(filter map[string]struct{}) ([]Process, error) {
 	services := server.ToIDispatch()
 	if services == nil { return nil, fmt.Errorf("WMI 服务连接无效") }
 
-	result, err := oleutil.CallMethod(services, "ExecQuery", "SELECT Name, ProcessId, ParentProcessId, ExecutablePath FROM Win32_Process", "WQL", 0)
+	result, err := oleutil.CallMethod(services, "ExecQuery", query, "WQL", 0)
 	if err != nil { return nil, fmt.Errorf("查询 Win32_Process 失败: %w", err) }
 	defer result.Clear()
 	collection := result.ToIDispatch()
