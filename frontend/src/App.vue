@@ -48,7 +48,7 @@ function syncMonitorDerivedState(){
 }
 function applyMonitorUpdate(update:MonitorUpdate){
  if(update.state){monitorStatus.value.state=update.state;monitorStatus.value.error=update.error||""}
- if(!update.event)return;
+ if(!update.event){syncMonitorDerivedState();return}
  if(update.sequence<=monitorLastSequence)return;
  if(update.sequence!==monitorLastSequence+1){monitorNeedsResync=true;return}
  monitorLastSequence=update.sequence;
