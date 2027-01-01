@@ -45,7 +45,12 @@ func (s *Service) GetUpdateProgress() UpdateProgress {
 	return UpdateProgress{Stage:result.Stage, Percentage:result.Percentage, Downloaded:result.Downloaded, Total:result.Total, Speed:result.Speed}
 }
 
-func (s *Service) CancelUpdate() error {\n\tif s.updateService == nil { return fmt.Errorf("应用内更新服务未初始化") }\n\treturn s.updateService.CancelUpdate()\n}\n\nfunc (s *Service) InstallUpdate() error {
+func (s *Service) CancelUpdate() error {
+\tif s.updateService == nil { return fmt.Errorf("应用内更新服务未初始化") }
+\treturn s.updateService.CancelUpdate()
+}
+
+func (s *Service) InstallUpdate() error {
 	if s.updateService == nil { return fmt.Errorf("应用内更新服务未初始化") }
 	return s.updateService.InstallUpdate()
 }
