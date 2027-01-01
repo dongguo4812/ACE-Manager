@@ -57,7 +57,7 @@ func(s *Service)StartProcessMonitor()error{
   } else if (event.Type=="start"||event.Type=="snapshot") && strings.EqualFold(event.ProcessName,"SGuard64.exe") && strings.TrimSpace(event.ExecutablePath)!="" {
    go s.applyPersistedPriorityPolicy(event)
   }
-  if event.Type=="start"||event.Type=="snapshot"||event.Type=="stop" {
+  if (event.Type=="start"||event.Type=="snapshot"||event.Type=="stop") && isTFTPriorityTriggerProcess(event.ProcessName) {
    s.syncTFTClientPriority()
   }
   s.logger.Info("捕获进程生命周期事件","event_type",event.Type,"process_name",event.ProcessName,"pid",event.ProcessID,"parent_pid",event.ParentProcessID,"path",event.ExecutablePath,"timestamp",event.Timestamp)
@@ -136,6 +136,15 @@ func priorityLabel(value uint32) string {
  case priority.PriorityHigh: return "高（High）"
  case priority.PriorityRealtime: return "实时（Realtime）"
  default: return fmt.Sprintf("未知（0x%X）", value)
+ }
+}
+
+func isTFTPriorityTriggerProcess(name string) bool {
+ switch strings.ToLower(strings.TrimSpace(name)) {
+ case "tfttencentclient-win64-shipping.exe", "tfttencentclient.exe", "league of legends.exe", "leagueclient.exe":
+  return true
+ default:
+  return false
  }
 }
 
