@@ -192,6 +192,7 @@ func (s *Service) SetMonitorEventEmitter(callback func(any)) {
 	s.monitorMu.Unlock()
 }
 
+//wails:ignore
 // SetProcessGuardEventEmitter registers the event bridge for process guard status changes.
 func (s *Service) SetProcessGuardEventEmitter(callback func(processguard.Status)) {
 	s.guardMu.Lock()
