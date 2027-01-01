@@ -200,7 +200,7 @@ func (s *Service) startProcessGuardLocked() {
 				timer := time.NewTimer(10 * time.Second)
 				select {
 				case <-state.exited:
-					if !timer.Stop() { <-timer.C }
+					if !timer.Stop() { select { case <-timer.C: default: } }
 					result, detail = "已结束", "收到 WMI 进程退出事件，已确认目标进程退出"
 					goto finished
 				case <-timer.C:
@@ -264,7 +264,7 @@ func (s *Service) startProcessGuardLocked() {
 	}
 	s.guardStatus.Watching = true
 	s.guardStatus.Error = ""
-	s.logger.Info("进程存在状态监控启动请求已接受；等待管理员辅助进程确认轮询就绪", "rule_count", len(rules), "rules", rules)
+	s.logger.Info("进程存在状态监控启动请求已接受；等待管理员辅助进程确认 WMI 事件订阅就绪", "rule_count", len(rules), "rules", rules)
 }
 
 func (s *Service) loadProcessGuard() error {
