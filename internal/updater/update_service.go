@@ -307,11 +307,12 @@ func (s *UpdateService) InstallUpdate() (resultErr error) {
 	s.updateCancel = cancel
 	s.updateMu.Unlock()
 	defer func() {
+		wasCancelled := errors.Is(ctx.Err(), context.Canceled)
 		cancel()
 		s.updateMu.Lock()
 		s.updateCancel = nil
 		s.updateMu.Unlock()
-		if errors.Is(ctx.Err(), context.Canceled) {
+		if wasCancelled {
 			s.progressStage.Store("cancelled")
 			if resultErr == nil { resultErr = errors.New("更新已取消") }
 		}
