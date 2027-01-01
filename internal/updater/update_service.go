@@ -10,9 +10,11 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -23,6 +25,11 @@ import (
 )
 
 const updateRepository = "dongguo4812/ACE-Manager"
+
+var defaultUpdateMirrors = []string{
+	"https://gh-proxy.com/",
+	"https://ghproxy.io/",
+}
 
 type UpdateInfo struct {
 	CurrentVersion string `json:"currentVersion"`
@@ -433,34 +440,181 @@ func (s *UpdateService) downloadAndVerify(ctx context.Context, destination strin
 	s.progressStartedAt.Store(time.Now().UnixNano())
 	s.progressStage.Store("downloading")
 
-	// Download update packages directly from the canonical GitHub Release URL.
-	// SHA256 verification below remains mandatory before the package is accepted.
-	if err := s.downloadUpdateSource(ctx, partialPath, s.asset.BrowserDownloadURL, s.asset.Size); err != nil {
-		return fmt.Errorf("从 GitHub 官方源下载更新包失败：%w", err)
+	partialPath := destination + ".part"
+	candidates, probeErr := s.fastestDownloadCandidates(ctx, s.asset.BrowserDownloadURL)
+	if probeErr != nil && logger := s.log(); logger != nil {
+		logger.Warn("update source speed test failed; trying configured sources in order", "error", probeErr)
 	}
-
-	s.progressStage.Store("verifying")
-	file, err := os.Open(partialPath)
-	if err != nil { return fmt.Errorf("打开已下载更新包失败：%w", err) }
-	hash := sha256.New()
-	written, copyErr := io.Copy(hash, file)
-	closeErr := file.Close()
-	if copyErr != nil { return fmt.Errorf("计算更新包 SHA256 失败：%w", copyErr) }
-	if err := ctx.Err(); err != nil { return err }
-	if closeErr != nil { return fmt.Errorf("关闭更新包失败：%w", closeErr) }
-	if written != s.asset.Size { _ = os.Remove(partialPath); return fmt.Errorf("更新包大小不匹配：期望 %d 字节，实际 %d 字节", s.asset.Size, written) }
-	actual := hex.EncodeToString(hash.Sum(nil))
-	if actual != expected { _ = os.Remove(partialPath); return fmt.Errorf("更新包 SHA256 校验失败：期望 %s，实际 %s", expected, actual) }
-
-	if s.packageType == "portable" {
-		reader, err := zip.OpenReader(partialPath)
-		if err != nil { return fmt.Errorf("免安装更新包不是有效 ZIP：%w", err) }
-		if len(reader.File) == 0 { reader.Close(); return errors.New("免安装更新包内容为空，已取消安装") }
-		if err := reader.Close(); err != nil { return fmt.Errorf("关闭 ZIP 校验文件失败：%w", err) }
+	if len(candidates) == 0 {
+		return fmt.Errorf("没有可用的更新下载源：%w", probeErr)
 	}
-	if err := os.Rename(partialPath, destination); err != nil { return fmt.Errorf("发布已验证的更新包失败：%w", err) }
-	s.progressStage.Store("ready")
-	return nil
+	var failures []string
+	for _, candidate := range candidates {
+		if err := ctx.Err(); err != nil { return err }
+		_ = os.Remove(partialPath)
+		s.progressDownloaded.Store(0)
+		s.progressStartedAt.Store(time.Now().UnixNano())
+		if logger := s.log(); logger != nil {
+			logger.Info("trying update download source", "source", candidate.name, "probe_bytes_per_second", candidate.speed)
+		}
+		if err := s.downloadUpdateSource(ctx, partialPath, candidate.url, s.asset.Size); err != nil {
+			_ = os.Remove(partialPath)
+			if errors.Is(ctx.Err(), context.Canceled) { return ctx.Err() }
+			failures = append(failures, candidate.name+": "+err.Error())
+			continue
+		}
+		s.progressStage.Store("verifying")
+		file, err := os.Open(partialPath)
+		if err != nil {
+			_ = os.Remove(partialPath)
+			failures = append(failures, candidate.name+": 打开下载文件失败："+err.Error())
+			continue
+		}
+		hash := sha256.New()
+		written, copyErr := io.Copy(hash, file)
+		closeErr := file.Close()
+		if err := ctx.Err(); err != nil { _ = os.Remove(partialPath); return err }
+		if copyErr != nil || closeErr != nil {
+			_ = os.Remove(partialPath)
+			if copyErr != nil { failures = append(failures, candidate.name+": 计算 SHA256 失败："+copyErr.Error()) } else { failures = append(failures, candidate.name+": 关闭下载文件失败："+closeErr.Error()) }
+			continue
+		}
+		if written != s.asset.Size {
+			_ = os.Remove(partialPath)
+			failures = append(failures, fmt.Sprintf("%s: 文件大小不匹配，期望 %d 字节，实际 %d 字节", candidate.name, s.asset.Size, written))
+			continue
+		}
+		actual := hex.EncodeToString(hash.Sum(nil))
+		if actual != expected {
+			_ = os.Remove(partialPath)
+			failures = append(failures, fmt.Sprintf("%s: SHA256 校验失败（期望 %s，实际 %s）", candidate.name, expected, actual))
+			continue
+		}
+		if s.packageType == "portable" {
+			reader, zipErr := zip.OpenReader(partialPath)
+			if zipErr != nil {
+				_ = os.Remove(partialPath)
+				failures = append(failures, candidate.name+": ZIP 文件无效："+zipErr.Error())
+				continue
+			}
+			if len(reader.File) == 0 {
+				_ = reader.Close()
+				_ = os.Remove(partialPath)
+				failures = append(failures, candidate.name+": ZIP 内容为空")
+				continue
+			}
+			if closeErr := reader.Close(); closeErr != nil {
+				_ = os.Remove(partialPath)
+				failures = append(failures, candidate.name+": 关闭 ZIP 校验文件失败："+closeErr.Error())
+				continue
+			}
+		}
+		if err := os.Rename(partialPath, destination); err != nil {
+			_ = os.Remove(partialPath)
+			failures = append(failures, candidate.name+": 发布已验证更新包失败："+err.Error())
+			continue
+		}
+		s.progressStage.Store("ready")
+		if logger := s.log(); logger != nil {
+			logger.Info("update package downloaded and verified", "source", candidate.name, "probe_bytes_per_second", candidate.speed, "bytes", written)
+		}
+		return nil
+	}
+	_ = os.Remove(partialPath)
+	return fmt.Errorf("所有更新下载源均失败或未通过校验：%s", strings.Join(failures, "；"))	return nil
+}
+
+
+
+type updateDownloadCandidate struct {
+	name string
+	url string
+	speed int64
+}
+
+func (s *UpdateService) updateDownloadCandidates(rawURL string) []updateDownloadCandidate {
+	parsed, err := url.Parse(rawURL)
+	if err != nil || parsed.Scheme != "https" || parsed.Host == "" {
+		return []updateDownloadCandidate{{name: "GitHub 官方源", url: rawURL}}
+	}
+	candidates := make([]updateDownloadCandidate, 0, len(defaultUpdateMirrors)+1)
+	seen := map[string]bool{}
+	for _, base := range defaultUpdateMirrors {
+		base = strings.TrimSpace(base)
+		if base == "" { continue }
+		candidateURL := strings.TrimRight(base, "/") + "/" + rawURL
+		if !seen[candidateURL] {
+			seen[candidateURL] = true
+			candidates = append(candidates, updateDownloadCandidate{name: strings.TrimRight(base, "/"), url: candidateURL})
+		}
+	}
+	if !seen[rawURL] {
+		candidates = append(candidates, updateDownloadCandidate{name: "GitHub 官方源", url: rawURL})
+	}
+	return candidates
+}
+
+// fastestDownloadCandidates probes all sources concurrently, then returns every
+// responsive source ordered by measured throughput so a failed mirror can fall back.
+func (s *UpdateService) fastestDownloadCandidates(parent context.Context, rawURL string) ([]updateDownloadCandidate, error) {
+	candidates := s.updateDownloadCandidates(rawURL)
+	if len(candidates) <= 1 { return candidates, nil }
+	type probeResult struct { candidate updateDownloadCandidate; err error }
+	results := make(chan probeResult, len(candidates))
+	var wg sync.WaitGroup
+	for _, candidate := range candidates {
+		candidate := candidate
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			ctx, cancel := context.WithTimeout(parent, 8*time.Second)
+			defer cancel()
+			request, err := http.NewRequestWithContext(ctx, http.MethodGet, candidate.url, nil)
+			if err != nil { results <- probeResult{candidate:candidate, err:err}; return }
+			request.Header.Set("Range", "bytes=0-262143")
+			started := time.Now()
+			client := &http.Client{Timeout:8*time.Second}
+			response, err := client.Do(request)
+			if err != nil { results <- probeResult{candidate:candidate, err:err}; return }
+			defer response.Body.Close()
+			if response.StatusCode != http.StatusOK && response.StatusCode != http.StatusPartialContent {
+				results <- probeResult{candidate:candidate, err:fmt.Errorf("HTTP %d", response.StatusCode)}
+				return
+			}
+			n, readErr := io.Copy(io.Discard, io.LimitReader(response.Body, 256<<10))
+			elapsed := time.Since(started).Seconds()
+			if readErr != nil || n == 0 || elapsed <= 0 {
+				if readErr == nil { readErr = errors.New("测速响应为空") }
+				results <- probeResult{candidate:candidate, err:readErr}
+				return
+			}
+			candidate.speed = int64(float64(n)/elapsed)
+			results <- probeResult{candidate:candidate}
+		}()
+	}
+	wg.Wait()
+	close(results)
+	var responsive []updateDownloadCandidate
+	var failures []string
+	for result := range results {
+		if result.err != nil {
+			failures = append(failures, result.candidate.name+": "+result.err.Error())
+			continue
+		}
+		responsive = append(responsive, result.candidate)
+	}
+	if len(responsive) == 0 {
+		// A failed probe should not prevent a real download attempt; retain all
+		// candidates in configured order and let the normal request decide.
+		return candidates, fmt.Errorf("所有下载源测速均失败：%s", strings.Join(failures, "；"))
+	}
+	sort.SliceStable(responsive, func(i, j int) bool { return responsive[i].speed > responsive[j].speed })
+	if logger := s.log(); logger != nil {
+		for _, candidate := range responsive {
+			logger.Info("update source speed test completed", "source", candidate.name, "bytes_per_second", candidate.speed)
+		}
+	}
+	return responsive, nil
 }
 
 func fileSize(path string) int64 {
