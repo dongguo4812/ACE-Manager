@@ -230,6 +230,18 @@ func launchGameACE(executable string) error {
 	return nil
 }
 
+func processHandleExited(handle uintptr) (bool, error) {
+	waitResult, _, waitErr := kernel32.NewProc("WaitForSingleObject").Call(handle, 0)
+	switch waitResult {
+	case 0:
+		return true, nil
+	case 0x102:
+		return false, nil
+	default:
+		return false, fmt.Errorf("WaitForSingleObject 失败: %v", waitErr)
+	}
+}
+
 func serveHelper(conn net.Conn, eventConn net.Conn) error {
 	reader := bufio.NewReader(conn)
 	helperCtx,cancelHelper:=context.WithCancel(context.Background())
@@ -409,31 +421,48 @@ func serveHelper(conn net.Conn, eventConn net.Conn) error {
 			if req.PID == 0 || strings.TrimSpace(req.Path) == "" || req.CreationTime == 0 { res.OK=false; res.Error="目标进程身份参数无效"; break }
 			h, _, openErr := kernel32.NewProc("OpenProcess").Call(0x00100000|0x1000, 0, uintptr(req.PID))
 			if h == 0 { if errno, ok := openErr.(syscall.Errno); ok && errno == 87 { res.Running=false; break }; res.OK=false; res.Error=fmt.Sprintf("检查目标进程失败: %v",openErr); break }
+			exited, waitErr := processHandleExited(h)
+			if waitErr != nil { procCloseHandle.Call(h); res.OK=false; res.Error=fmt.Sprintf("检查目标进程退出状态失败: %v",waitErr); break }
+			if exited { procCloseHandle.Call(h); res.Running=false; break }
 			var pathBuffer [32768]uint16
 			pathLength := uint32(len(pathBuffer))
 			gotPath, _, pathErr := kernel32.NewProc("QueryFullProcessImageNameW").Call(h,0,uintptr(unsafe.Pointer(&pathBuffer[0])),uintptr(unsafe.Pointer(&pathLength)))
-			if gotPath == 0 { procCloseHandle.Call(h); res.OK=false; res.Error=fmt.Sprintf("读取目标进程映像路径失败: %v",pathErr); break }
+			if gotPath == 0 {
+				exited, waitErr = processHandleExited(h)
+				procCloseHandle.Call(h)
+				if waitErr == nil && exited { res.Running=false } else if waitErr != nil { res.OK=false; res.Error=fmt.Sprintf("检查目标进程退出状态失败: %v",waitErr) } else { res.OK=false; res.Error=fmt.Sprintf("读取目标进程映像路径失败: %v",pathErr) }
+				break
+			}
 			currentPath := syscall.UTF16ToString(pathBuffer[:pathLength])
-			var created, exited, kernelTime, userTime syscall.Filetime
-			gotTimes, _, timesErr := kernel32.NewProc("GetProcessTimes").Call(h,uintptr(unsafe.Pointer(&created)),uintptr(unsafe.Pointer(&exited)),uintptr(unsafe.Pointer(&kernelTime)),uintptr(unsafe.Pointer(&userTime)))
+			var created, exitedTime, kernelTime, userTime syscall.Filetime
+			gotTimes, _, timesErr := kernel32.NewProc("GetProcessTimes").Call(h,uintptr(unsafe.Pointer(&created)),uintptr(unsafe.Pointer(&exitedTime)),uintptr(unsafe.Pointer(&kernelTime)),uintptr(unsafe.Pointer(&userTime)))
 			if gotTimes == 0 { procCloseHandle.Call(h); res.OK=false; res.Error=fmt.Sprintf("读取目标进程创建时间失败: %v",timesErr); break }
 			currentCreation := uint64(created.HighDateTime)<<32 | uint64(created.LowDateTime)
 			if !strings.EqualFold(filepath.Clean(currentPath),filepath.Clean(req.Path)) || currentCreation != req.CreationTime { procCloseHandle.Call(h); res.Running=false; break }
-			waitResult, _, waitErr := kernel32.NewProc("WaitForSingleObject").Call(h,0)
+			exited, waitErr = processHandleExited(h)
 			procCloseHandle.Call(h)
-			switch waitResult { case 0: res.Running=false; case 0x102: res.Running=true; default: res.OK=false; res.Error=fmt.Sprintf("等待目标进程状态失败: %v",waitErr) }
+			if waitErr != nil { res.OK=false; res.Error=fmt.Sprintf("等待目标进程状态失败: %v",waitErr) } else { res.Running=!exited }
 		case "process_terminate":
 			if err := enableDebugPrivilege(); err != nil { res.OK=false; res.Error=err.Error(); break }
 			if req.PID==0 || strings.TrimSpace(req.Path)=="" || req.CreationTime==0 { res.OK=false; res.Error="目标进程 PID、创建时间或完整映像路径无效"; break }
 			h,_,openErr:=kernel32.NewProc("OpenProcess").Call(0x0001|0x1000,0,uintptr(req.PID))
 			if h==0 { res.OK=false; res.Error=fmt.Sprintf("打开目标进程失败: %v",openErr); break }
+			exited,waitErr:=processHandleExited(h)
+			if waitErr!=nil { procCloseHandle.Call(h); res.OK=false; res.Error=fmt.Sprintf("检查目标进程退出状态失败: %v",waitErr); break }
+			if exited { procCloseHandle.Call(h); break }
 			var pathBuffer [32768]uint16
 			pathLength:=uint32(len(pathBuffer))
 			gotPath,_,pathErr:=kernel32.NewProc("QueryFullProcessImageNameW").Call(h,0,uintptr(unsafe.Pointer(&pathBuffer[0])),uintptr(unsafe.Pointer(&pathLength)))
-			if gotPath==0 { procCloseHandle.Call(h); res.OK=false; res.Error=fmt.Sprintf("读取目标进程映像路径失败: %v",pathErr); break }
+			if gotPath==0 {
+				exited,waitErr=processHandleExited(h)
+				procCloseHandle.Call(h)
+				if waitErr==nil && exited { break }
+				if waitErr!=nil { res.OK=false; res.Error=fmt.Sprintf("检查目标进程退出状态失败: %v",waitErr) } else { res.OK=false; res.Error=fmt.Sprintf("读取目标进程映像路径失败: %v",pathErr) }
+				break
+			}
 			currentPath:=syscall.UTF16ToString(pathBuffer[:pathLength])
-			var created, exited, kernelTime, userTime syscall.Filetime
-			gotTimes,_,timesErr:=kernel32.NewProc("GetProcessTimes").Call(h,uintptr(unsafe.Pointer(&created)),uintptr(unsafe.Pointer(&exited)),uintptr(unsafe.Pointer(&kernelTime)),uintptr(unsafe.Pointer(&userTime)))
+			var created,exitedTime,kernelTime,userTime syscall.Filetime
+			gotTimes,_,timesErr:=kernel32.NewProc("GetProcessTimes").Call(h,uintptr(unsafe.Pointer(&created)),uintptr(unsafe.Pointer(&exitedTime)),uintptr(unsafe.Pointer(&kernelTime)),uintptr(unsafe.Pointer(&userTime)))
 			if gotTimes==0 { procCloseHandle.Call(h); res.OK=false; res.Error=fmt.Sprintf("读取目标进程创建时间失败: %v",timesErr); break }
 			currentCreation:=uint64(created.HighDateTime)<<32|uint64(created.LowDateTime)
 			if !strings.EqualFold(filepath.Clean(currentPath),filepath.Clean(req.Path)) || currentCreation!=req.CreationTime { procCloseHandle.Call(h); res.OK=false; res.Error="目标进程身份或映像路径已变化，拒绝结束"; break }
