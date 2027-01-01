@@ -375,7 +375,7 @@ func WatchWithStatus(ctx context.Context, rules []Rule, onReady func(string), on
 		return fmt.Errorf("进程拦截规则为空")
 	}
 	if onReady != nil {
-		onReady(fmt.Sprintf("进程存在状态轮询已启动；规则进程名：%s；检查间隔：1 秒", strings.Join(ruleNames(rules), ", ")))
+		onReady(fmt.Sprintf("进程存在状态轮询已启动；规则进程名：%s；检查间隔：10 秒", strings.Join(ruleNames(rules), ", ")))
 	}
 
 	seen := make(map[string]struct{})
@@ -408,7 +408,7 @@ func WatchWithStatus(ctx context.Context, rules []Rule, onReady func(string), on
 	if err := scan(); err != nil && onReady != nil {
 		onReady("首次进程存在状态扫描失败，将继续重试：" + err.Error())
 	}
-	ticker := time.NewTicker(time.Second)
+	ticker := time.NewTicker(10 * time.Second)
 	defer ticker.Stop()
 	for {
 		select {
