@@ -19,13 +19,28 @@ func (s *Service) ScanGuardProcesses() ([]processguard.Process,error) {
 	return processguard.Scan()
 }
 
+func cloneProcessGuardStatus(status processguard.Status) processguard.Status {
+	status.Rules = append([]processguard.Rule(nil), status.Rules...)
+	status.History = append([]processguard.Record(nil), status.History...)
+	return status
+}
+
 func (s *Service) GetProcessGuardStatus() processguard.Status {
 	s.guardMu.Lock()
 	defer s.guardMu.Unlock()
-	status:=s.guardStatus
-	status.Rules=append([]processguard.Rule(nil),s.guardStatus.Rules...)
-	status.History=append([]processguard.Record(nil),s.guardStatus.History...)
-	return status
+	return cloneProcessGuardStatus(s.guardStatus)
+}
+
+// publishProcessGuardStatus sends the latest in-memory status to the frontend.
+// It deliberately does not read the persisted configuration file.
+func (s *Service) publishProcessGuardStatus() {
+	s.guardMu.Lock()
+	status := cloneProcessGuardStatus(s.guardStatus)
+	emitter := s.guardEventEmitter
+	s.guardMu.Unlock()
+	if emitter != nil {
+		emitter(status)
+	}
 }
 
 // AddProcessGuardRules 将用户选中的进程转换为仅按完整映像路径匹配的规则，并立即更新进程存在状态监控。
@@ -75,6 +90,7 @@ func (s *Service) AddProcessGuardRules(selected []processguard.Process) error {
 	if s.guardStatus.Enabled {
 		s.restartProcessGuardLocked()
 	}
+	go s.publishProcessGuardStatus()
 	return nil
 }
 
@@ -91,6 +107,7 @@ func (s *Service) RemoveProcessGuardRule(path string) error {
 	if enabled { s.restartProcessGuardLocked() }
 	s.guardMu.Unlock()
 	if !enabled { s.guard.Stop();s.guardMu.Lock();s.guardStatus.Watching=false;persistErr:=s.persistProcessGuardLocked();s.guardMu.Unlock();if persistErr!=nil{return persistErr} }
+	s.publishProcessGuardStatus()
 	return nil
 }
 
@@ -99,7 +116,9 @@ func (s *Service) SetProcessGuardEnabled(enabled bool) error {
 	if enabled&&len(s.guardStatus.Rules)==0{return fmt.Errorf("拦截列表为空，请先扫描并添加目标进程")}
 	s.guardStatus.Enabled=enabled
 	if enabled{s.startProcessGuardLocked()}else{s.guard.Stop();s.guardStatus.Watching=false}
-	return s.persistProcessGuardLocked()
+	if err := s.persistProcessGuardLocked(); err != nil { return err }
+	go s.publishProcessGuardStatus()
+	return nil
 }
 
 func (s *Service) restartProcessGuardLocked() {
@@ -136,6 +155,7 @@ func (s *Service) startProcessGuardLocked() {
 			s.logger.Error("保存进程拦截历史失败", "error", saveErr)
 		}
 		s.guardMu.Unlock()
+		s.publishProcessGuardStatus()
 		s.logger.Info("进程启动限制处理结果", "name", p.Name, "pid", p.PID, "path", p.Path, "result", result, "detail", detail)
 	}
 
@@ -261,6 +281,7 @@ func (s *Service) startProcessGuardLocked() {
 			s.guardStatus.Error = watchErr.Error()
 			s.guardStatus.Watching = false
 			s.guardMu.Unlock()
+			s.publishProcessGuardStatus()
 			s.logger.Error("进程存在状态监控异常", "error", watchErr)
 		})
 		if startErr != nil {
@@ -268,6 +289,7 @@ func (s *Service) startProcessGuardLocked() {
 			s.guardStatus.Error = startErr.Error()
 			s.guardStatus.Watching = false
 			s.guardMu.Unlock()
+			s.publishProcessGuardStatus()
 			s.logger.Error("启动管理员进程存在状态监控失败", "error", startErr)
 			return startErr
 		}
@@ -277,6 +299,7 @@ func (s *Service) startProcessGuardLocked() {
 	}, handler)
 	if err != nil {
 		s.guardStatus.Error = err.Error()
+		go s.publishProcessGuardStatus()
 		s.logger.Error("启动进程启动限制监听失败", "error", err)
 		return
 	}
