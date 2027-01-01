@@ -445,7 +445,8 @@ func (s *UpdateService) downloadAndVerify(ctx context.Context, destination strin
 	hash := sha256.New()
 	written, copyErr := io.Copy(hash, file)
 	closeErr := file.Close()
-	if copyErr != nil { return fmt.Errorf("计算更新包 SHA256 失败：%w", copyErr) }\n\tif err := ctx.Err(); err != nil { return err }
+	if copyErr != nil { return fmt.Errorf("计算更新包 SHA256 失败：%w", copyErr) }
+	if err := ctx.Err(); err != nil { return err }
 	if closeErr != nil { return fmt.Errorf("关闭更新包失败：%w", closeErr) }
 	if written != s.asset.Size { _ = os.Remove(partialPath); return fmt.Errorf("更新包大小不匹配：期望 %d 字节，实际 %d 字节", s.asset.Size, written) }
 	actual := hex.EncodeToString(hash.Sum(nil))
@@ -520,7 +521,8 @@ func (s *UpdateService) downloadUpdateSource(parent context.Context, partialPath
 	written, copyErr := io.Copy(io.MultiWriter(file, updateProgressWriter{service:s}), io.LimitReader(&idleTimeoutReader{reader:response.Body,timer:idleTimer}, total-offset+1))
 	syncErr := file.Sync()
 	closeErr := file.Close()
-	if err := parent.Err(); err != nil { return err }\n\tif idleTimedOut.Load() { return errors.New("下载连续 60 秒没有收到数据，已中止当前下载源") }
+	if err := parent.Err(); err != nil { return err }
+	if idleTimedOut.Load() { return errors.New("下载连续 60 秒没有收到数据，已中止当前下载源") }
 	if copyErr != nil { return fmt.Errorf("保存更新包失败：%w", copyErr) }
 	if syncErr != nil { return fmt.Errorf("写入更新包磁盘失败：%w", syncErr) }
 	if closeErr != nil { return fmt.Errorf("关闭更新包临时文件失败：%w", closeErr) }
