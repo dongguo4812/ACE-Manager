@@ -15,6 +15,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -80,6 +81,8 @@ type UpdateService struct {
 	progressTotal      atomic.Int64
 	progressStartedAt  atomic.Int64
 	progressStage      atomic.Value
+	updateMu           sync.Mutex
+	updateCancel       context.CancelFunc
 }
 
 func NewUpdateService(version, executablePath string, quit func()) *UpdateService {
@@ -274,6 +277,16 @@ func findResumableWorkspace(root, assetName string) string {
 	return ""
 }
 
+func (s *UpdateService) CancelUpdate() error {
+	if s == nil { return errors.New("更新服务未初始化") }
+	s.updateMu.Lock()
+	cancel := s.updateCancel
+	s.updateMu.Unlock()
+	if cancel == nil { return errors.New("当前没有可取消的更新任务") }
+	cancel()
+	return nil
+}
+
 func (s *UpdateService) InstallUpdate() (resultErr error) {
 	if logger := s.log(); logger != nil {
 		logger.Info("update installation requested")
@@ -358,7 +371,7 @@ func (r *idleTimeoutReader) Read(buffer []byte) (int, error) {
 	return n, err
 }
 
-func (s *UpdateService) downloadAndVerify(destination string) error {
+func (s *UpdateService) downloadAndVerify(ctx context.Context, destination string) error {
 	checksumsURL := ""
 	for _, asset := range s.latest.Assets {
 		if asset.Name == "SHA256SUMS" { checksumsURL = asset.BrowserDownloadURL; break }
@@ -366,7 +379,7 @@ func (s *UpdateService) downloadAndVerify(destination string) error {
 	if checksumsURL == "" { return errors.New("Release 缺少 SHA256SUMS，已取消更新") }
 
 	// The checksum is always fetched from the canonical GitHub Release URL.
-	checksumRequest, err := http.NewRequest(http.MethodGet, checksumsURL, nil)
+	checksumRequest, err := http.NewRequestWithContext(ctx, http.MethodGet, checksumsURL, nil)
 	if err != nil { return fmt.Errorf("创建校验清单请求失败：%w", err) }
 	checksumResponse, err := s.httpClient.Do(checksumRequest)
 	if err != nil { return fmt.Errorf("下载校验清单失败：%w", err) }
@@ -391,7 +404,7 @@ func (s *UpdateService) downloadAndVerify(destination string) error {
 
 	// Download update packages directly from the canonical GitHub Release URL.
 	// SHA256 verification below remains mandatory before the package is accepted.
-	if err := s.downloadUpdateSource(partialPath, s.asset.BrowserDownloadURL, s.asset.Size); err != nil {
+	if err := s.downloadUpdateSource(ctx, partialPath, s.asset.BrowserDownloadURL, s.asset.Size); err != nil {
 		return fmt.Errorf("从 GitHub 官方源下载更新包失败：%w", err)
 	}
 
@@ -401,7 +414,7 @@ func (s *UpdateService) downloadAndVerify(destination string) error {
 	hash := sha256.New()
 	written, copyErr := io.Copy(hash, file)
 	closeErr := file.Close()
-	if copyErr != nil { return fmt.Errorf("计算更新包 SHA256 失败：%w", copyErr) }
+	if copyErr != nil { return fmt.Errorf("计算更新包 SHA256 失败：%w", copyErr) }\n\tif err := ctx.Err(); err != nil { return err }
 	if closeErr != nil { return fmt.Errorf("关闭更新包失败：%w", closeErr) }
 	if written != s.asset.Size { _ = os.Remove(partialPath); return fmt.Errorf("更新包大小不匹配：期望 %d 字节，实际 %d 字节", s.asset.Size, written) }
 	actual := hex.EncodeToString(hash.Sum(nil))
@@ -426,12 +439,12 @@ func fileSize(path string) int64 {
 
 // downloadUpdateSource resumes a partial file with HTTP Range when supported.
 // If a mirror ignores Range, it safely restarts that attempt from byte zero.
-func (s *UpdateService) downloadUpdateSource(partialPath, downloadURL string, total int64) error {
+func (s *UpdateService) downloadUpdateSource(parent context.Context, partialPath, downloadURL string, total int64) error {
 	offset := fileSize(partialPath)
 	if offset > total { if err := os.Remove(partialPath); err != nil { return err }; offset = 0 }
 	if offset == total { return nil }
 
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+	ctx, cancel := context.WithTimeout(parent, 30*time.Minute)
 	defer cancel()
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, downloadURL, nil)
 	if err != nil { return fmt.Errorf("创建更新包下载请求失败：%w", err) }
@@ -476,7 +489,7 @@ func (s *UpdateService) downloadUpdateSource(partialPath, downloadURL string, to
 	written, copyErr := io.Copy(io.MultiWriter(file, updateProgressWriter{service:s}), io.LimitReader(&idleTimeoutReader{reader:response.Body,timer:idleTimer}, total-offset+1))
 	syncErr := file.Sync()
 	closeErr := file.Close()
-	if idleTimedOut.Load() { return errors.New("下载连续 60 秒没有收到数据，已中止当前下载源") }
+	if err := parent.Err(); err != nil { return err }\n\tif idleTimedOut.Load() { return errors.New("下载连续 60 秒没有收到数据，已中止当前下载源") }
 	if copyErr != nil { return fmt.Errorf("保存更新包失败：%w", copyErr) }
 	if syncErr != nil { return fmt.Errorf("写入更新包磁盘失败：%w", syncErr) }
 	if closeErr != nil { return fmt.Errorf("关闭更新包临时文件失败：%w", closeErr) }
