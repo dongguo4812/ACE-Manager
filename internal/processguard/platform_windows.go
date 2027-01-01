@@ -65,10 +65,10 @@ func Scan() ([]Process, error) {
 	return scanProcesses(nil)
 }
 
-// ScanMatchingNames returns detailed information only for processes whose
-// executable names are in names. It is intended for rule-based monitoring.
-func ScanMatchingNames(names []string) ([]Process, error) {
-	return scanProcesses(processNameFilter(names))
+// ScanMatchingPaths returns detailed information only for processes whose
+// full executable paths are in paths. It is intended for rule-based monitoring.
+func ScanMatchingPaths(paths []string) ([]Process, error) {
+	return scanProcesses(processPathFilter(paths))
 }
 
 func scanProcesses(filter map[string]struct{}) ([]Process, error) {
@@ -115,18 +115,16 @@ func scanNativeProcesses(filter map[string]struct{}) ([]Process, error) {
 		name := processImageName(entry.ImageName, base, end)
 		created := uint64(entry.CreateTime)
 
-		if pid != 0 && (filter == nil || name == "" || matchesProcessName(filter, name)) {
+		if pid != 0 {
 			path, pathCreated := processDetailsWithBuffer(pid, pathBuffer)
-			if path != "" {
-				name = filepath.Base(path)
-			}
 			if pathCreated != 0 {
 				created = pathCreated
 			}
-			if name == "" {
-				name = fmt.Sprintf("PID %d", pid)
-			}
-			if matchesProcessName(filter, name) {
+			if matchesProcessPath(filter, path) {
+				name = filepath.Base(path)
+				if name == "" {
+					name = fmt.Sprintf("PID %d", pid)
+				}
 				out = append(out, Process{
 					PID: pid, ParentPID: parentPID, Name: name,
 					Path: path, CreationTime: created,
@@ -162,7 +160,7 @@ func buildWMIProcessQuery(filter map[string]struct{}) (string, error) {
 			names = append(names, name)
 		}
 	}
-	if len(names) == 0 {
+	if len(pathFilter) == 0 {
 		return "", nil
 	}
 	sort.Strings(names)
@@ -173,7 +171,7 @@ func buildWMIProcessQuery(filter map[string]struct{}) (string, error) {
 		// single-quoted string literals.
 		name = strings.ReplaceAll(name, "\\", "\\\\")
 		name = strings.ReplaceAll(name, "'", "\\'")
-		conditions = append(conditions, "Name = '"+name+"'")
+		conditions = append(conditions, "ExecutablePath = '"+name+"'")
 	}
 	return base + " WHERE (" + strings.Join(conditions, " OR ") + ")", nil
 }
@@ -275,39 +273,27 @@ func (s *wmiProcessScanner) scan(filter map[string]struct{}) ([]Process, error) 
 		if itemErr != nil { continue }
 		obj := item.ToIDispatch()
 		if obj == nil { item.Clear(); continue }
-		name := getString(obj, "Name")
-		path := ""
-		if filter != nil && name == "" {
-			path = getString(obj, "ExecutablePath")
-			if path != "" {
-				name = filepath.Base(path)
-			}
-		}
-		if !matchesProcessName(filter, name) {
-			item.Clear()
-			obj.Release()
-			continue
-		}
 		pid := getUint(obj, "ProcessId")
 		parentPID := getUint(obj, "ParentProcessId")
-		if path == "" {
-			path = getString(obj, "ExecutablePath")
-		}
+		path := getString(obj, "ExecutablePath")
 		item.Clear()
 		obj.Release()
-		if pid == 0 { continue }
-		if name == "" { name = filepath.Base(path) }
-		if name == "" { name = fmt.Sprintf("PID %d", pid) }
-		// WMI's ExecutablePath may be empty for processes whose image path
-		// cannot be queried through the WMI provider. Query the process handle
-		// as a fallback and keep that full path instead of discarding it.
-		detailPath, created := processDetails(pid)
+		if pid == 0 {
+			continue
+		}
+		// The executable path is the sole rule-matching key. If WMI cannot
+		// provide it, try reading the same PID's full image path directly;
+		// if that also fails, this entry simply cannot match a rule.
+		var created uint64
 		if strings.TrimSpace(path) == "" {
-			path = detailPath
+			path, created = processDetails(pid)
+		} else {
+			_, created = processDetails(pid)
 		}
-		if path != "" {
-			name = filepath.Base(path)
+		if !matchesProcessPath(filter, path) {
+			continue
 		}
+		name := filepath.Base(path)
 		out = append(out, Process{PID: pid, ParentPID: parentPID, Name: name, Path: path, CreationTime: created})
 	}
 	if len(out) == 0 && filter == nil { return nil, fmt.Errorf("WMI 查询到 %d 个条目，但未能读取任何有效 PID", count) }
@@ -449,12 +435,13 @@ func WatchWithStatus(ctx context.Context, rules []Rule, onReady func(string), on
 	defer runtime.UnlockOSThread()
 
 	// This is a presence monitor, not a process-start event subscription.
-	// Scan only configured executable names, and do so immediately so processes
+	// Scan only configured full image paths, and do so immediately so processes
 	// that were already running when monitoring began are handled.
-	names := make(map[string]struct{}, len(rules))
+	paths := make([]string, 0, len(rules))
 	for _, rule := range rules {
-		names[strings.ToLower(strings.TrimSpace(rule.Name))] = struct{}{}
+		paths = append(paths, rule.Path)
 	}
+	pathFilter := processPathFilter(paths)
 	if len(names) == 0 {
 		return fmt.Errorf("进程拦截规则为空")
 	}
@@ -490,7 +477,7 @@ func WatchWithStatus(ctx context.Context, rules []Rule, onReady func(string), on
 	}
 
 	scan := func() error {
-		filter := processNameFilter(ruleNames(rules))
+		filter := processPathFilter(rulePaths(rules))
 		var processes []Process
 		var wmiErr error
 		if scanner == nil && comInitialized {
@@ -522,7 +509,7 @@ func WatchWithStatus(ctx context.Context, rules []Rule, onReady func(string), on
 			}
 		}
 		for _, p := range processes {
-			if _, ok := names[strings.ToLower(strings.TrimSpace(p.Name))]; !ok {
+			if !matchesProcessPath(pathFilter, p.Path) {
 				continue
 			}
 			// A scan returns one entry per process instance (PID). Never
@@ -552,12 +539,12 @@ func WatchWithStatus(ctx context.Context, rules []Rule, onReady func(string), on
 	}
 }
 
-func ruleNames(rules []Rule) []string {
-	names := make([]string, 0, len(rules))
+func rulePaths(rules []Rule) []string {
+	paths := make([]string, 0, len(rules))
 	for _, rule := range rules {
-		names = append(names, rule.Name)
+		paths = append(paths, rule.Path)
 	}
-	return names
+	return paths
 }
 
 func getString(d *ole.IDispatch, n string) string {
