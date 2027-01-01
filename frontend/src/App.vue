@@ -19,7 +19,7 @@ const guardProcesses=ref<GuardProcess[]>([]),selectedGuardPids=ref<number[]>([])
 const guardChildPids=computed(()=>new Set(guardProcesses.value.map(p=>p.parentPid))),visibleGuardProcesses=computed(()=>{const collapsed=new Set(collapsedGuardPids.value),visible:GuardProcess[]=[];let hiddenDepth=-1;for(const p of guardProcesses.value){const depth=p.depth||0;if(hiddenDepth>=0){if(depth>hiddenDepth)continue;hiddenDepth=-1}visible.push(p);if(collapsed.has(p.pid))hiddenDepth=depth}return visible});
 const activePage=ref<PageKey>("overview"),retentionDays=ref(30),logDirectory=ref(""),autoStartMonitor=ref(false),launchAtLogin=ref(false),minimizeToTray=ref(false),generalSettingsLoaded=ref(false),saving=ref(false),settingsMessage=ref(""),settingsError=ref(false),customRoot=ref(""),scanRoots=ref<string[]>([]),scanStatus=ref<ScanStatus|null>(null),scanError=ref("");
 const priorityMeasurements=ref<ACEProcessPriority[]>([]),priorityError=ref(""),priorityLoading=ref(false),priorityBusyPid=ref(0),priorityMessage=ref("");
-const currentAppVersion=ref(""),updateInfo=ref<UpdateInfo|null>(null),updateChecking=ref(false),updateInstalling=ref(false),updateError=ref(""),updateCheckedAt=ref(""),updateProgress=ref<UpdateProgress>({stage:"idle",percentage:0,downloaded:0,total:0,speed:0});let updatePollHandle:ReturnType<typeof setInterval>|undefined;const scanning=computed(()=>scanStatus.value?.state==="running");const monitorStatus=ref<MonitorStatus>({state:"stopped",startedAt:"",sequence:0,events:[],activeProcesses:[],error:""});let pollHandle:ReturnType<typeof setInterval>|undefined;let guardPollHandle:ReturnType<typeof setInterval>|undefined;let monitorLastSequence=0;let monitorSnapshotLoading=false;let pendingMonitorUpdates:MonitorUpdate[]=[];let monitorEventUnsubscribe:(()=>void)|undefined;
+const currentAppVersion=ref(""),updateInfo=ref<UpdateInfo|null>(null),updateChecking=ref(false),updateInstalling=ref(false),updateError=ref(""),updateCheckedAt=ref(""),updateProgress=ref<UpdateProgress>({stage:"idle",percentage:0,downloaded:0,total:0,speed:0});let updatePollHandle:ReturnType<typeof setInterval>|undefined;const scanning=computed(()=>scanStatus.value?.state==="running");const monitorStatus=ref<MonitorStatus>({state:"stopped",startedAt:"",sequence:0,events:[],activeProcesses:[],error:""});let pollHandle:ReturnType<typeof setInterval>|undefined;let guardPollHandle:ReturnType<typeof setInterval>|undefined;let monitorLastSequence=0;let monitorSnapshotLoading=false;let monitorNeedsResync=false;let monitorRefreshInFlight:Promise<void>|null=null;let pendingMonitorUpdates:MonitorUpdate[]=[];let monitorEventUnsubscribe:(()=>void)|undefined;
 const pageTitle=computed(()=>({overview:"运行概览",instances:"ACE 实例",monitor:"进程监控",optimizer:"进程优化",guard:"进程启动限制",settings:"设置"}[activePage.value]));
 const monitorButtonLabel=computed(()=>monitorStatus.value.state==="running"?"停止监控":"启动监控");
 const monitorButtonDisabled=computed(()=>monitorStatus.value.state==="starting"||monitorStatus.value.state==="stopping");
@@ -50,7 +50,7 @@ function applyMonitorUpdate(update:MonitorUpdate){
  if(update.state){monitorStatus.value.state=update.state;monitorStatus.value.error=update.error||""}
  if(!update.event)return;
  if(update.sequence<=monitorLastSequence)return;
- if(update.sequence!==monitorLastSequence+1){void refreshMonitor();return}
+ if(update.sequence!==monitorLastSequence+1){monitorNeedsResync=true;return}
  monitorLastSequence=update.sequence;
  monitorStatus.value.sequence=update.sequence;
  monitorStatus.value.events=[...(monitorStatus.value.events||[]),update.event].slice(-200);
@@ -70,18 +70,26 @@ function handleMonitorUpdate(update:MonitorUpdate){
  if(monitorSnapshotLoading){if(update.event)pendingMonitorUpdates.push(update);return}
  applyMonitorUpdate(update);
 }
-async function refreshMonitor(){
+function refreshMonitor():Promise<void>{
+ if(monitorRefreshInFlight)return monitorRefreshInFlight;
  monitorSnapshotLoading=true;
- try{
-  const snapshot=await Service.GetProcessMonitorStatus();
-  monitorStatus.value=snapshot;
-  monitorLastSequence=snapshot.sequence||0;
-  const pending=pendingMonitorUpdates.sort((a,b)=>a.sequence-b.sequence);
-  pendingMonitorUpdates=[];
-  for(const update of pending)applyMonitorUpdate(update);
-  syncMonitorDerivedState();
- }catch(e){monitorStatus.value.error=String(e)}
- finally{monitorSnapshotLoading=false}
+ monitorRefreshInFlight=(async()=>{
+  try{
+   const snapshot=await Service.GetProcessMonitorStatus();
+   monitorStatus.value=snapshot;
+   monitorLastSequence=snapshot.sequence||0;
+   const pending=pendingMonitorUpdates.sort((a,b)=>a.sequence-b.sequence);
+   pendingMonitorUpdates=[];
+   for(const update of pending)applyMonitorUpdate(update);
+   syncMonitorDerivedState();
+  }catch(e){monitorStatus.value.error=String(e)}
+  finally{
+   monitorSnapshotLoading=false;
+   monitorRefreshInFlight=null;
+   if(monitorNeedsResync){monitorNeedsResync=false;void refreshMonitor()}
+  }
+ })();
+ return monitorRefreshInFlight;
 }
 async function startMonitor(){try{await Service.StartProcessMonitor();await refreshMonitor();if(activePage.value==="optimizer")await refreshPriorities()}catch(e){monitorStatus.value.error=String(e);await refreshMonitor()}}
 async function stopMonitor(){try{await Service.StopProcessMonitor();await refreshMonitor()}catch(e){monitorStatus.value.error=String(e)}}
