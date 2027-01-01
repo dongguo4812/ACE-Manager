@@ -5,22 +5,25 @@ import (
 	"testing"
 )
 
-func TestProcessNameFilter(t *testing.T) {
-	filter := processNameFilter([]string{" SGuard64.exe ", "LolAlCoach.exe", ""})
-	if !matchesProcessName(filter, "sguard64.exe") {
-		t.Fatal("filter should match executable names case-insensitively")
+func TestProcessPathFilter(t *testing.T) {
+	filter := processPathFilter([]string{` C:\\Games\\Target.exe `, `D:\\Tools\\Other.exe`, ""})
+	if !matchesProcessPath(filter, `c:\\games\\target.exe`) {
+		t.Fatal("filter should match full executable paths case-insensitively")
 	}
-	if !matchesProcessName(filter, "LolAlCoach.exe") {
-		t.Fatal("filter should match configured executable names")
+	if !matchesProcessPath(filter, `D:\\Tools\\Other.exe`) {
+		t.Fatal("filter should match configured full paths")
 	}
-	if matchesProcessName(filter, "not-configured.exe") {
-		t.Fatal("filter should reject names that are not configured")
+	if matchesProcessPath(filter, `C:\\Other\\Target.exe`) {
+		t.Fatal("same executable name with a different path must not match")
 	}
-	if !matchesProcessName(nil, "any.exe") {
+	if matchesProcessPath(filter, "") {
+		t.Fatal("an unreadable or empty path must not match")
+	}
+	if !matchesProcessPath(nil, `C:\\Any\\Process.exe`) {
 		t.Fatal("nil filter should preserve full-scan behavior")
 	}
-	if matchesProcessName(processNameFilter([]string{}), "any.exe") {
-		t.Fatal("empty configured filter should match no processes")
+	if matchesProcessPath(processPathFilter([]string{}), `C:\\Any\\Process.exe`) {
+		t.Fatal("empty configured filter should match no process")
 	}
 }
 
