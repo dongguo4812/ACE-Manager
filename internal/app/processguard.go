@@ -117,6 +117,8 @@ func (s *Service) startProcessGuardLocked() {
 	type guardPending struct { exited chan struct{}; once sync.Once }
 	var pendingMu sync.Mutex
 	pending := make(map[guardInstanceKey]*guardPending)
+	var watcherCtx context.Context
+	var watcherCtxMu sync.RWMutex
 
 	recordResult := func(p processguard.Process, result, detail string) {
 		record := processguard.Record{
@@ -180,10 +182,17 @@ func (s *Service) startProcessGuardLocked() {
 		pendingMu.Unlock()
 
 		go func() {
+			watcherCtxMu.RLock()
+			retryCtx := watcherCtx
+			watcherCtxMu.RUnlock()
 			result, detail := "失败", "达到最大重试次数后进程仍未退出"
+			cancelled := false
 			attempts := 0
 			for {
 				select {
+				case <-retryCtx.Done():
+					cancelled = true
+					goto finished
 				case <-state.exited:
 					result, detail = "已结束", "收到 WMI 进程退出事件，已确认目标进程退出"
 					goto finished
@@ -199,8 +208,12 @@ func (s *Service) startProcessGuardLocked() {
 
 				timer := time.NewTimer(10 * time.Second)
 				select {
+				case <-retryCtx.Done():
+					timer.Stop()
+					cancelled = true
+					goto finished
 				case <-state.exited:
-					if !timer.Stop() { select { case <-timer.C: default: } }
+					timer.Stop()
 					result, detail = "已结束", "收到 WMI 进程退出事件，已确认目标进程退出"
 					goto finished
 				case <-timer.C:
@@ -231,10 +244,15 @@ func (s *Service) startProcessGuardLocked() {
 			pendingMu.Lock()
 			if pending[key] == state { delete(pending, key) }
 			pendingMu.Unlock()
-			recordResult(p, result, detail)
+			if !cancelled {
+				recordResult(p, result, detail)
+			}
 		}()
 	}
 	err := s.guard.Start(context.Background(), rules, func(ctx context.Context, rules []processguard.Rule, onProcess func(processguard.Process)) error {
+		watcherCtxMu.Lock()
+		watcherCtx = ctx
+		watcherCtxMu.Unlock()
 		s.logger.Info("正在请求管理员辅助进程启动进程存在状态监控", "rule_count", len(rules), "rules", rules)
 		stop, startErr := elevation.StartProcessGuardMonitor(ctx, rules, onProcess, func(message string) {
 			s.logger.Info("进程启动限制监控诊断", "detail", message)
