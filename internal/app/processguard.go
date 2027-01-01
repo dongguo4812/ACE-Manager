@@ -31,16 +31,19 @@ func (s *Service) GetProcessGuardStatus() processguard.Status {
 	return cloneProcessGuardStatus(s.guardStatus)
 }
 
-// publishProcessGuardStatus sends the latest in-memory status to the frontend.
-// It deliberately does not read the persisted configuration file.
+// publishProcessGuardStatusLocked sends the latest in-memory status to the frontend.
+// The caller must hold guardMu. It deliberately does not read the persisted configuration file.
+func (s *Service) publishProcessGuardStatusLocked() {
+	if s.guardEventEmitter != nil {
+		s.guardEventEmitter(cloneProcessGuardStatus(s.guardStatus))
+	}
+}
+
+// publishProcessGuardStatus publishes after the caller has released guardMu.
 func (s *Service) publishProcessGuardStatus() {
 	s.guardMu.Lock()
-	status := cloneProcessGuardStatus(s.guardStatus)
-	emitter := s.guardEventEmitter
+	s.publishProcessGuardStatusLocked()
 	s.guardMu.Unlock()
-	if emitter != nil {
-		emitter(status)
-	}
 }
 
 // AddProcessGuardRules 将用户选中的进程转换为仅按完整映像路径匹配的规则，并立即更新进程存在状态监控。
@@ -90,7 +93,7 @@ func (s *Service) AddProcessGuardRules(selected []processguard.Process) error {
 	if s.guardStatus.Enabled {
 		s.restartProcessGuardLocked()
 	}
-	go s.publishProcessGuardStatus()
+	s.publishProcessGuardStatusLocked()
 	return nil
 }
 
@@ -117,7 +120,7 @@ func (s *Service) SetProcessGuardEnabled(enabled bool) error {
 	s.guardStatus.Enabled=enabled
 	if enabled{s.startProcessGuardLocked()}else{s.guard.Stop();s.guardStatus.Watching=false}
 	if err := s.persistProcessGuardLocked(); err != nil { return err }
-	go s.publishProcessGuardStatus()
+	s.publishProcessGuardStatusLocked()
 	return nil
 }
 
@@ -299,7 +302,7 @@ func (s *Service) startProcessGuardLocked() {
 	}, handler)
 	if err != nil {
 		s.guardStatus.Error = err.Error()
-		go s.publishProcessGuardStatus()
+		s.publishProcessGuardStatusLocked()
 		s.logger.Error("启动进程启动限制监听失败", "error", err)
 		return
 	}
