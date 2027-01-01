@@ -10,26 +10,38 @@ on:
   pull_request:
 
 jobs:
-  test:
+  test-and-build:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.27.5"
+          cache: true
+          cache-dependency-path: go.sum
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22.14.0"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
       - name: Validate PowerShell setup script syntax (Windows PowerShell 5.1)
         shell: powershell
         run: |
           $tokens = $null
           $parseErrors = $null
-          $scripts = @("scripts/development/setup.ps1", "scripts/windows/generate-windows-resources.ps1")
-          foreach ($script in $scripts) {
-            $tokens = $null
-            $parseErrors = $null
-            [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD $script), [ref]$tokens, [ref]$parseErrors) | Out-Null
-            if ($parseErrors.Count -gt 0) {
-              Write-Error "PowerShell syntax validation failed: $script"
-              $parseErrors | Format-List *
-              exit 1
-            }
+          $script = "scripts/development/setup.ps1"
+          [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD $script), [ref]$tokens, [ref]$parseErrors) | Out-Null
+          if ($parseErrors.Count -gt 0) {
+            Write-Error "PowerShell syntax validation failed: $script"
+            $parseErrors | Format-List *
+            exit 1
           }
+
       - name: Validate Windows elevation manifest
         shell: powershell
         run: |
@@ -38,45 +50,33 @@ jobs:
           if ($level -ne "asInvoker") {
             throw "Expected asInvoker in Windows application manifest; got '$level'"
           }
-      - uses: actions/setup-go@v5
-        with:
-          go-version: "1.27.5"
-          cache: true
-      - name: Resolve Go dependencies
-        run: go mod tidy
-      - name: Test Go packages
-        run: go test ./...
 
-  windows-desktop-build:
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version: "1.27.5"
-          cache: true
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "22.14.0"
+      - name: Verify Go module files
+        run: go mod tidy -diff
+
       - name: Install frontend dependencies
         working-directory: frontend
-        run: npm install
-      - name: Resolve Go dependencies
-        run: go mod tidy
-      - name: Generate bindings
-        run: go run github.com/wailsapp/wails/v3/cmd/wails3@v3.2.0 generate bindings -ts
-      - name: Build frontend
-        working-directory: frontend
-        run: npm run build
-      - name: Install Wails CLI for Windows resource generation
+        run: npm ci
+
+      - name: Install Wails CLI
         run: go install github.com/wailsapp/wails/v3/cmd/wails3@v3.2.0
         env:
           GOBIN: ${{ github.workspace }}/.tools/bin
+
+      - name: Generate bindings
+        run: ./.tools/bin/wails3.exe generate bindings -ts
+
+      - name: Build frontend
+        working-directory: frontend
+        run: npm run build
+
       - name: Generate Windows application resources
         shell: powershell
         run: ./scripts/windows/generate-windows-resources.ps1
-      - name: Create output directory
-        run: New-Item -ItemType Directory -Force -Path bin | Out-Null
+
+      - name: Test Go packages
+        run: go test ./...
+
       - name: Build Windows desktop application
         run: go build -ldflags "-H windowsgui" -o bin/ACE-Manager.exe .
         env:
