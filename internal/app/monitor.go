@@ -93,7 +93,7 @@ func(s *Service)StartProcessMonitor()error{
   if (event.Type=="start"||event.Type=="snapshot"||event.Type=="stop") && isTFTPriorityTriggerProcess(event.ProcessName) {
    s.syncTFTClientPriority()
   }
-  s.logger.Info("捕获进程生命周期事件","event_type",event.Type,"process_name",event.ProcessName,"pid",event.ProcessID,"parent_pid",event.ParentProcessID,"path",event.ExecutablePath,"timestamp",event.Timestamp)
+  s.logger.Debug("捕获进程生命周期事件","event_type",event.Type,"process_name",event.ProcessName,"pid",event.ProcessID,"parent_pid",event.ParentProcessID,"path",event.ExecutablePath,"timestamp",event.Timestamp)
  },func(watchErr error){
   s.monitorMu.Lock();s.monitorStatus.Error=watchErr.Error();s.monitorStatus.State="error";s.monitorMu.Unlock()
   s.emitMonitorState("error", watchErr.Error())
