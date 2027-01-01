@@ -103,6 +103,7 @@ type Service struct {
 	guardMu sync.Mutex
 	guard *processguard.Guard
 	guardStatus processguard.Status
+	guardEventEmitter func(processguard.Status)
 	guardRulesPath string
 }
 
@@ -189,6 +190,13 @@ func (s *Service) SetMonitorEventEmitter(callback func(any)) {
 	s.monitorMu.Lock()
 	s.monitorEventEmitter = callback
 	s.monitorMu.Unlock()
+}
+
+// SetProcessGuardEventEmitter registers the event bridge for process guard status changes.
+func (s *Service) SetProcessGuardEventEmitter(callback func(processguard.Status)) {
+	s.guardMu.Lock()
+	s.guardEventEmitter = callback
+	s.guardMu.Unlock()
 }
 
 // migrateLegacyApplicationData copies known persistent files from the former
