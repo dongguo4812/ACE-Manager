@@ -379,6 +379,30 @@ func processImagePath(pid uint32) string {
 
 func processImagePathWithBuffer(pid uint32, buf []uint16) string {
 	if pid == 0 || len(buf) == 0 {
+		return ""
+	}
+	h, _, _ := pgOpenProcess.Call(processQueryLimitedInformation, 0, uintptr(pid))
+	if h == 0 {
+		return ""
+	}
+	defer pgClose.Call(h)
+
+	var path string
+	n := uint32(len(buf))
+	if ok, _, _ := pgQueryImage.Call(h, 0, uintptr(unsafe.Pointer(&buf[0])), uintptr(unsafe.Pointer(&n))); ok != 0 {
+		path = syscall.UTF16ToString(buf[:n])
+	}
+	return path
+}
+
+// processDetails is retained for explicit/manual operations that still need
+// process creation time. Background rule monitoring uses processImagePath only.
+func processDetails(pid uint32) (string, uint64) {
+	return processDetailsWithBuffer(pid, make([]uint16, 32768))
+}
+
+func processDetailsWithBuffer(pid uint32, buf []uint16) (string, uint64) {
+	if pid == 0 || len(buf) == 0 {
 		return "", 0
 	}
 	h, _, _ := pgOpenProcess.Call(processQueryLimitedInformation, 0, uintptr(pid))
@@ -392,7 +416,12 @@ func processImagePathWithBuffer(pid uint32, buf []uint16) string {
 	if ok, _, _ := pgQueryImage.Call(h, 0, uintptr(unsafe.Pointer(&buf[0])), uintptr(unsafe.Pointer(&n))); ok != 0 {
 		path = syscall.UTF16ToString(buf[:n])
 	}
-	return path
+	var created, exited, kernel, user syscall.Filetime
+	var creation uint64
+	if ok, _, _ := pgGetProcessTimes.Call(h, uintptr(unsafe.Pointer(&created)), uintptr(unsafe.Pointer(&exited)), uintptr(unsafe.Pointer(&kernel)), uintptr(unsafe.Pointer(&user))); ok != 0 {
+		creation = uint64(created.HighDateTime)<<32 | uint64(created.LowDateTime)
+	}
+	return path, creation
 }
 
 func creationTime(pid uint32) uint64 {
