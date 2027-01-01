@@ -267,7 +267,7 @@ func (s *wmiProcessScanner) scan(filter map[string]struct{}) ([]Process, error) 
 	if err != nil { return nil, fmt.Errorf("读取 WMI 进程数量失败: %w", err) }
 	count := variantUint(countValue)
 	countValue.Clear()
-	if count == 0 { return nil, fmt.Errorf("WMI 返回的进程数量为 0") }
+	if count == 0 { return []Process{}, nil }
 
 	out := make([]Process, 0, count)
 	for i := uint32(0); i < count; i++ {
