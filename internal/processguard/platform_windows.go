@@ -353,7 +353,7 @@ func Watch(ctx context.Context, rules []Rule, onProcess func(Process)) error {
 	return WatchWithStatus(ctx, rules, nil, onProcess)
 }
 
-// WatchWithStatus reports readiness only after the WMI event subscription is created.
+// WatchWithStatus reports readiness after the presence-monitoring loop is initialized.
 func WatchWithStatus(ctx context.Context, rules []Rule, onReady func(string), onProcess func(Process)) error {
 	// This is a presence monitor, not a process-start event subscription.
 	// Scan only configured executable names, and do so immediately so processes
