@@ -25,7 +25,7 @@ const monitorButtonLabel=computed(()=>monitorStatus.value.state==="running"?"停
 const monitorButtonDisabled=computed(()=>monitorStatus.value.state==="starting"||monitorStatus.value.state==="stopping");
 const navItems:{key:PageKey;label:string;icon:string;hint?:string}[]=[{key:"overview",label:"概览",icon:"◫"},{key:"instances",label:"ACE 实例",icon:"▣"},{key:"monitor",label:"进程监控",icon:"⌁"},{key:"optimizer",label:"进程优化",icon:"◈"},{key:"guard",label:"进程启动限制",icon:"⊘"},{key:"settings",label:"设置",icon:"⚙"}];
 onMounted(async()=>{
- monitorEventUnsubscribe=Events.On("process-monitor:update",(message:{data:MonitorUpdate})=>handleMonitorUpdate(message.data));
+ monitorEventUnsubscribe=Events.On("process-monitor:update",(message:any)=>handleMonitorUpdate(message.data as MonitorUpdate));
  try{currentAppVersion.value=await Service.GetAppVersion();const s=await Service.GetLogSettings();retentionDays.value=s.retentionDays;logDirectory.value=s.logDirectory;autoStartMonitor.value=s.autoStartMonitor;launchAtLogin.value=s.launchAtLogin;minimizeToTray.value=s.minimizeToTray;generalSettingsLoaded.value=true;if(autoStartMonitor.value)await startMonitor();await refreshGuardStatus()}catch(e){generalSettingsLoaded.value=true;console.error("加载应用设置失败",e)}
 });
 onUnmounted(()=>{monitorEventUnsubscribe?.();if(pollHandle)clearInterval(pollHandle);if(guardPollHandle)clearInterval(guardPollHandle);if(updatePollHandle)clearInterval(updatePollHandle)});
