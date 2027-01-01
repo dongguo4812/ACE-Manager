@@ -198,7 +198,7 @@ func openWMIProcessScanner() (*wmiProcessScanner, error) {
 		return nil, err
 	}
 	s.locator = locator
-	server, err := oleutil.CallMethod(locator, "ConnectServer", ".", "root\\\\cimv2")
+	server, err := oleutil.CallMethod(locator, "ConnectServer", ".", "root\\cimv2")
 	if err != nil {
 		s.Close()
 		return nil, err
