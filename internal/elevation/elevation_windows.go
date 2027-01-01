@@ -52,7 +52,24 @@ type connection struct {
 	dec  *json.Decoder
 	mu   sync.Mutex
 }
-
+type helperEvent struct {
+	Type string
+	Events []processwatch.Event
+	GuardEvents []processguard.Process
+	GuardDiagnostics []string
+	GuardError string
+}
+type eventHandlers struct {
+	process func(processwatch.Event)
+	guardProcess func(processguard.Process)
+	diagnostic func(string)
+	onError func(error)
+}
+var eventSubscribers = struct {
+	mu sync.RWMutex
+	next uint64
+	items map[uint64]eventHandlers
+}{items: make(map[uint64]eventHandlers)}
 var shared struct {
 	mu sync.Mutex
 	c  *connection
@@ -113,10 +130,21 @@ func RunHelperMode() error {
 		return fmt.Errorf("连接 ACE Manager 主进程失败: %w", err)
 	}
 	defer conn.Close()
-	if _, err = fmt.Fprintln(conn, token); err != nil {
-		return err
+	if _, err = fmt.Fprintln(conn, token); err != nil { return err }
+	eventAddress := argumentValue("--ace-helper-event-address=")
+	eventToken := argumentValue("--ace-helper-event-token=")
+	if eventAddress == "" || eventToken == "" { return fmt.Errorf("管理员辅助事件通道启动参数不完整") }
+	var eventConn net.Conn
+	eventDeadline := time.Now().Add(5*time.Minute)
+	for time.Now().Before(eventDeadline) {
+		eventConn, err = net.DialTimeout("tcp", eventAddress, time.Second)
+		if err == nil { break }
+		time.Sleep(200*time.Millisecond)
 	}
-	return serveHelper(conn)
+	if err != nil { return fmt.Errorf("连接管理员辅助事件通道失败: %w",err) }
+	defer eventConn.Close()
+	if _, err = fmt.Fprintln(eventConn,eventToken); err != nil { return err }
+	return serveHelper(conn,eventConn)
 }
 
 func argumentValue(prefix string) string {
@@ -200,8 +228,27 @@ func launchGameACE(executable string) error {
 	return nil
 }
 
-func serveHelper(conn net.Conn) error {
+func serveHelper(conn net.Conn, eventConn net.Conn) error {
 	reader := bufio.NewReader(conn)
+	helperCtx,cancelHelper:=context.WithCancel(context.Background())
+	defer cancelHelper()
+	pushEvents:=make(chan helperEvent,2048)
+	emit:=func(event helperEvent){select{case pushEvents<-event:case <-helperCtx.Done():}}
+	writerDone:=make(chan struct{})
+	go func(){
+		defer close(writerDone)
+		encoder:=json.NewEncoder(eventConn)
+		for {
+			select {
+			case <-helperCtx.Done(): return
+			case event:=<-pushEvents:
+				_ = eventConn.SetWriteDeadline(time.Now().Add(15*time.Second))
+				if err:=encoder.Encode(event);err!=nil{_ = conn.Close();return}
+				_ = eventConn.SetWriteDeadline(time.Time{})
+			}
+		}
+	}()
+	defer func(){cancelHelper();_ = eventConn.Close();<-writerDone}()
 	decoder := json.NewDecoder(reader)
 	encoder := json.NewEncoder(conn)
 	events := make(chan processwatch.Event, 2048)
@@ -305,9 +352,11 @@ func serveHelper(conn net.Conn) error {
 	}(generation, triggerEvent)
 				}
 				select { case events <- event: default: }
+				emit(helperEvent{Type:"monitor",Events:[]processwatch.Event{event}})
 			}, func(watchErr error) {
 				event := processwatch.Event{Type: "diagnostic", ProcessName: "ACE-WMI", ProcessID: 1, Timestamp: time.Now().UTC().Format(time.RFC3339Nano), Detail: watchErr.Error()}
 				select { case events <- event: default: }
+				emit(helperEvent{Type:"monitor",Events:[]processwatch.Event{event}})
 			})
 			if startErr != nil {
 				res.OK = false
@@ -348,23 +397,26 @@ func serveHelper(conn net.Conn) error {
 			guardErrMu.Lock()
 			guardErr = ""
 			guardErrMu.Unlock()
-			select { case guardDiagnostics <- fmt.Sprintf("管理员辅助进程已接受进程存在状态监控请求；规则数=%d", len(req.Rules)): default: }
+			startMessage:=fmt.Sprintf("管理员辅助进程已接受进程存在状态监控请求；规则数=%d",len(req.Rules))
+			select {case guardDiagnostics<-startMessage:default:}
+			emit(helperEvent{Type:"guard_diagnostic",GuardDiagnostics:[]string{startMessage}})
 			go func(rules []processguard.Rule) {
 				err := processguard.WatchWithStatus(guardCtx, rules, func(message string) {
 					select { case guardDiagnostics <- message: default: }
+					emit(helperEvent{Type:"guard_diagnostic",GuardDiagnostics:[]string{message}})
 				}, func(p processguard.Process) {
 					// Never silently discard a process-start event: wait for the next poll,
 					// unless the watcher is being stopped.
-					select {
-					case guardEvents <- p:
-					case <-guardCtx.Done():
-					}
+					select {case guardEvents<-p:case <-guardCtx.Done():}
+					emit(helperEvent{Type:"guard_process",GuardEvents:[]processguard.Process{p}})
 				})
 				if err != nil && guardCtx.Err() == nil {
 					guardErrMu.Lock()
 					guardErr = err.Error()
 					guardErrMu.Unlock()
-					select { case guardDiagnostics <- "进程存在状态监控已退出：" + err.Error(): default: }
+					message:="进程存在状态监控已退出："+err.Error()
+					select {case guardDiagnostics<-message:default:}
+					emit(helperEvent{Type:"guard_error",GuardError:err.Error(),GuardDiagnostics:[]string{message}})
 				}
 			}(append([]processguard.Rule(nil), req.Rules...))
 		case "guard_poll":
@@ -479,19 +531,23 @@ func ensureHelper() (*connection, error) {
 	if shared.c != nil {
 		return shared.c, nil
 	}
-	listener, err := net.Listen("tcp4", "127.0.0.1:0")
-	if err != nil {
-		return nil, fmt.Errorf("创建本地管理员通信端点失败: %w", err)
-	}
+	listener,err:=net.Listen("tcp4","127.0.0.1:0")
+	if err!=nil{return nil,fmt.Errorf("创建本地管理员通信端点失败: %w",err)}
 	defer listener.Close()
-	if tcp, ok := listener.(*net.TCPListener); ok {
-		_ = tcp.SetDeadline(time.Now().Add(5 * time.Minute))
-	}
+	eventListener,err:=net.Listen("tcp4","127.0.0.1:0")
+	if err!=nil{return nil,fmt.Errorf("创建管理员事件通信端点失败: %w",err)}
+	defer eventListener.Close()
+	acceptDeadline:=time.Now().Add(5*time.Minute)
+	if tcp,ok:=listener.(*net.TCPListener);ok{_=tcp.SetDeadline(acceptDeadline)}
+	if tcp,ok:=eventListener.(*net.TCPListener);ok{_=tcp.SetDeadline(acceptDeadline)}
 	random := make([]byte, 32)
 	if _, err := rand.Read(random); err != nil {
 		return nil, fmt.Errorf("生成管理员通信令牌失败: %w", err)
 	}
-	token := hex.EncodeToString(random)
+	token:=hex.EncodeToString(random)
+	eventRandom:=make([]byte,32)
+	if _,err:=rand.Read(eventRandom);err!=nil{return nil,fmt.Errorf("生成管理员事件令牌失败: %w",err)}
+	eventToken:=hex.EncodeToString(eventRandom)
 	executable, err := os.Executable()
 	if err != nil {
 		return nil, fmt.Errorf("获取程序路径失败: %w", err)
@@ -501,7 +557,7 @@ func ensureHelper() (*connection, error) {
 	if err != nil {
 		return nil, err
 	}
-	params, err := syscall.UTF16PtrFromString(fmt.Sprintf("%s --ace-helper-address=%s --ace-helper-token=%s", helperArgument, listener.Addr().String(), token))
+	params,err:=syscall.UTF16PtrFromString(fmt.Sprintf("%s --ace-helper-address=%s --ace-helper-token=%s --ace-helper-event-address=%s --ace-helper-event-token=%s",helperArgument,listener.Addr().String(),token,eventListener.Addr().String(),eventToken))
 	if err != nil {
 		return nil, err
 	}
@@ -538,9 +594,55 @@ func ensureHelper() (*connection, error) {
 		return nil, fmt.Errorf("管理员辅助进程身份验证失败")
 	}
 	_ = raw.SetReadDeadline(time.Time{})
-	c := &connection{conn: raw, enc: json.NewEncoder(raw), dec: json.NewDecoder(reader)}
-	shared.c = c
-	return c, nil
+	eventRaw,err:=eventListener.Accept()
+	if err!=nil{_=raw.Close();return nil,fmt.Errorf("等待管理员辅助事件连接失败: %w",err)}
+	eventReader:=bufio.NewReader(eventRaw)
+	_=eventRaw.SetReadDeadline(time.Now().Add(5*time.Second))
+	receivedEventToken,eventErr:=eventReader.ReadString(10)
+	if eventErr!=nil||strings.TrimSpace(receivedEventToken)!=eventToken{_=raw.Close();_=eventRaw.Close();return nil,fmt.Errorf("管理员辅助事件通道身份验证失败")}
+	_=eventRaw.SetReadDeadline(time.Time{})
+	c:=&connection{conn:raw,enc:json.NewEncoder(raw),dec:json.NewDecoder(reader)}
+	shared.c=c
+	go readHelperEvents(c,eventRaw,eventReader)
+	return c,nil
+}
+
+func registerEventHandlers(h eventHandlers) uint64 {
+	eventSubscribers.mu.Lock();defer eventSubscribers.mu.Unlock()
+	eventSubscribers.next++;id:=eventSubscribers.next;eventSubscribers.items[id]=h;return id
+}
+func unregisterEventHandlers(id uint64){eventSubscribers.mu.Lock();delete(eventSubscribers.items,id);eventSubscribers.mu.Unlock()}
+func dispatchHelperEvent(event helperEvent){
+	eventSubscribers.mu.RLock()
+	items:=make([]eventHandlers,0,len(eventSubscribers.items))
+	for _,h:=range eventSubscribers.items{items=append(items,h)}
+	eventSubscribers.mu.RUnlock()
+	for _,h:=range items{
+		switch event.Type{
+		case "monitor": for _,v:=range event.Events{if h.process!=nil{h.process(v)}}
+		case "guard_process": for _,v:=range event.GuardEvents{if h.guardProcess!=nil{h.guardProcess(v)}}
+		case "guard_diagnostic": for _,v:=range event.GuardDiagnostics{if h.diagnostic!=nil{h.diagnostic(v)}}
+		case "guard_error":
+			for _,v:=range event.GuardDiagnostics{if h.diagnostic!=nil{h.diagnostic(v)}}
+			if h.onError!=nil&&event.GuardError!=""{h.onError(errors.New(event.GuardError))}
+		}
+	}
+}
+func readHelperEvents(c *connection,conn net.Conn,reader *bufio.Reader){
+	decoder:=json.NewDecoder(reader)
+	for{
+		var event helperEvent
+		if err:=decoder.Decode(&event);err!=nil{
+			shared.mu.Lock();if shared.c==c{shared.c=nil;_=c.conn.Close()};shared.mu.Unlock()
+			eventSubscribers.mu.RLock()
+			items:=make([]eventHandlers,0,len(eventSubscribers.items))
+			for _,h:=range eventSubscribers.items{items=append(items,h)}
+			eventSubscribers.mu.RUnlock()
+			for _,h:=range items{if h.onError!=nil{h.onError(fmt.Errorf("管理员辅助事件通道断开: %w",err))}}
+			_=conn.Close();return
+		}
+		dispatchHelperEvent(event)
+	}
 }
 
 func invoke(req request) (response, error) {
@@ -581,140 +683,30 @@ func (c *connection) call(req request) (response, error) {
 	return res, nil
 }
 
-// StartProcessMonitor 通过同一个管理员辅助进程启动 WMI 监听，并轮询转发事件。
-func StartProcessMonitor(ctx context.Context, onEvent func(processwatch.Event), onError func(error)) (func(), error) {
-	res, err := invoke(request{Command: "monitor_start"})
-	if err != nil {
-		return nil, fmt.Errorf("启动管理员 WMI 监听失败: %w", err)
-	}
-	if !res.OK {
-		return nil, fmt.Errorf("启动管理员 WMI 监听失败: %s", res.Error)
-	}
-	pollCtx, cancelPoll := context.WithCancel(ctx)
-	done := make(chan struct{})
-	stopOnce := sync.Once{}
-	go func() {
-		defer close(done)
-		ticker := time.NewTicker(250 * time.Millisecond)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-pollCtx.Done():
-				return
-			case <-ticker.C:
-				res, err := pollHelper()
-				if err != nil {
-					if onError != nil && pollCtx.Err() == nil {
-						onError(fmt.Errorf("读取管理员 WMI 事件失败: %w", err))
-					}
-					return
-				}
-				for _, event := range res.Events {
-					if onEvent != nil {
-						onEvent(event)
-					}
-				}
-			}
-		}
-	}()
-	return func() {
-		stopOnce.Do(func() {
-			// Stop the polling goroutine first. Otherwise it can keep waiting for
-			// another IPC response while the helper is processing monitor_stop,
-			// and this closure waits forever because the parent context may be Background.
-			cancelPoll()
-			<-done
-			_ = invokeWithoutRetry(request{Command: "monitor_stop"})
-		})
-	}, nil
+// StartProcessMonitor 通过独立事件连接接收管理员辅助进程推送的 WMI 事件。
+func StartProcessMonitor(ctx context.Context,onEvent func(processwatch.Event),onError func(error))(func(),error){
+	id:=registerEventHandlers(eventHandlers{process:onEvent,onError:onError})
+	res,err:=invoke(request{Command:"monitor_start"})
+	if err!=nil{unregisterEventHandlers(id);return nil,fmt.Errorf("启动管理员 WMI 监听失败: %w",err)}
+	if !res.OK{unregisterEventHandlers(id);return nil,fmt.Errorf("启动管理员 WMI 监听失败: %s",res.Error)}
+	var once sync.Once
+	var stopContext func()bool
+	stop:=func(){once.Do(func(){if stopContext!=nil{stopContext()};unregisterEventHandlers(id);_=invokeWithoutRetry(request{Command:"monitor_stop"})})}
+	stopContext=context.AfterFunc(ctx,stop)
+	return stop,nil
 }
 
-func pollHelper() (response, error) {
-	shared.mu.Lock()
-	c := shared.c
-	shared.mu.Unlock()
-	if c == nil {
-		return response{}, fmt.Errorf("管理员辅助进程未连接")
-	}
-	res, err := c.call(request{Command: "monitor_poll"})
-	if err == nil && !res.OK {
-		err = errors.New(res.Error)
-	}
-	return res, err
-}
-
-func invokeWithoutRetry(req request) error {
-	shared.mu.Lock()
-	c := shared.c
-	shared.mu.Unlock()
-	if c == nil {
-		return nil
-	}
-	_, err := c.call(req)
-	return err
-}
-
-
-// StartProcessGuardMonitor polls the current process list inside the elevated
-// helper and forwards newly observed instances matching the configured names.
-func StartProcessGuardMonitor(ctx context.Context, rules []processguard.Rule, onProcess func(processguard.Process), onDiagnostic func(string), onError func(error)) (func(), error) {
-	res, err := invoke(request{Command: "guard_start", Rules: rules})
-	if err != nil {
-		return nil, fmt.Errorf("启动管理员进程存在状态监控失败: %w", err)
-	}
-	if !res.OK {
-		return nil, fmt.Errorf("启动管理员进程拦截 WMI 监听失败: %s", res.Error)
-	}
-	pollCtx, cancelPoll := context.WithCancel(ctx)
-	done := make(chan struct{})
-	var stopOnce sync.Once
-	go func() {
-		defer close(done)
-		ticker := time.NewTicker(250 * time.Millisecond)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-pollCtx.Done():
-				return
-			case <-ticker.C:
-				res, pollErr := pollGuardHelper()
-				if pollErr != nil {
-					if onError != nil && pollCtx.Err() == nil { onError(pollErr) }
-					return
-				}
-				for _, message := range res.GuardDiagnostics {
-					if onDiagnostic != nil { onDiagnostic(message) }
-				}
-				for _, p := range res.GuardEvents {
-					if onDiagnostic != nil {
-						onDiagnostic(fmt.Sprintf("主程序收到进程存在监控结果：%s PID=%d ParentPID=%d Path=%s CreationTime=%d", p.Name, p.PID, p.ParentPID, p.Path, p.CreationTime))
-					}
-					if onProcess != nil { onProcess(p) }
-				}
-				if res.GuardError != "" {
-					if onError != nil { onError(errors.New(res.GuardError)) }
-					return
-				}
-			}
-		}
-	}()
-	return func() {
-		stopOnce.Do(func() {
-			cancelPoll()
-			<-done
-			_ = invokeWithoutRetry(request{Command: "guard_stop"})
-		})
-	}, nil
-}
-
-func pollGuardHelper() (response, error) {
-	shared.mu.Lock()
-	c := shared.c
-	shared.mu.Unlock()
-	if c == nil { return response{}, fmt.Errorf("管理员辅助进程未连接") }
-	res, err := c.call(request{Command: "guard_poll"})
-	if err == nil && !res.OK { err = errors.New(res.Error) }
-	return res, err
+// StartProcessGuardMonitor 通过独立事件连接接收管理员辅助进程推送的进程限制事件。
+func StartProcessGuardMonitor(ctx context.Context,rules []processguard.Rule,onProcess func(processguard.Process),onDiagnostic func(string),onError func(error))(func(),error){
+	id:=registerEventHandlers(eventHandlers{guardProcess:onProcess,diagnostic:onDiagnostic,onError:onError})
+	res,err:=invoke(request{Command:"guard_start",Rules:rules})
+	if err!=nil{unregisterEventHandlers(id);return nil,fmt.Errorf("启动管理员进程存在状态监控失败: %w",err)}
+	if !res.OK{unregisterEventHandlers(id);return nil,fmt.Errorf("启动管理员进程拦截监听失败: %s",res.Error)}
+	var once sync.Once
+	var stopContext func()bool
+	stop:=func(){once.Do(func(){if stopContext!=nil{stopContext()};unregisterEventHandlers(id);_=invokeWithoutRetry(request{Command:"guard_stop"})})}
+	stopContext=context.AfterFunc(ctx,stop)
+	return stop,nil
 }
 
 // ReadPriority 通过管理员辅助进程读取目标进程身份和优先级。
