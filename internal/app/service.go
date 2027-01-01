@@ -183,6 +183,7 @@ func (s *Service) SetMinimizeToTrayChanged(callback func(bool)) {
 	s.mu.Unlock()
 }
 
+//wails:ignore
 // SetMonitorEventEmitter registers the Wails event bridge for incremental monitor updates.
 func (s *Service) SetMonitorEventEmitter(callback func(any)) {
 	s.monitorMu.Lock()
