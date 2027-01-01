@@ -7,6 +7,24 @@ import (
  "github.com/dongguo4812/ACE-Manager/internal/processwatch"
 )
 
+func TestTFTPrioritySyncOnlyRunsForRelevantProcesses(t *testing.T) {
+ relevant := []string{"TFTTencentClient-Win64-Shipping.exe", "TFTTencentClient.exe", "League of Legends.exe", "LeagueClient.exe"}
+ for _, name := range relevant {
+  if !isTFTPriorityTriggerProcess(name) {
+   t.Errorf("%q should trigger TFT priority synchronization", name)
+  }
+ }
+ irrelevant := []string{"RiotClientServices.exe", "RiotClientUx.exe", "LeagueClientUx.exe", "SGuard64.exe", "unrelated.exe"}
+ for _, name := range irrelevant {
+  if isTFTPriorityTriggerProcess(name) {
+   t.Errorf("%q should not trigger TFT priority synchronization", name)
+  }
+ }
+ if !isTFTPriorityTriggerProcess("leagueclient.exe") {
+  t.Fatal("process-name matching should be case-insensitive")
+ }
+}
+
 func TestAppendRecentMonitorEventKeepsNewestEvents(t *testing.T) {
  status := ProcessMonitorStatus{}
  for i := 0; i < maxMonitorEvents+25; i++ {
