@@ -117,17 +117,13 @@ func (s *Service) startProcessGuardLocked() {
 		// Do not stop at the first same-name rule: multiple directories may
 		// contain executables with the same basename.
 		var matchedRule *processguard.Rule
-		nameMatched := false
 		for i := range rules {
-			if strings.EqualFold(strings.TrimSpace(rules[i].Name), strings.TrimSpace(p.Name)) {
-				nameMatched = true
-			}
 			if processguard.Match(rules[i], p, processguard.Process{}) {
 				matchedRule = &rules[i]
 				break
 			}
 		}
-		if !nameMatched {
+		if matchedRule == nil {
 			return
 		}
 
@@ -141,9 +137,6 @@ func (s *Service) startProcessGuardLocked() {
 		case p.Path == "":
 			record.Result = "失败"
 			record.Detail = "已发现目标进程，但无法读取完整映像路径"
-		case matchedRule == nil:
-			record.Result = "跳过"
-			record.Detail = "进程名称相同，但完整路径与所有对应拦截规则均不一致"
 		case processguard.IsProtected(p.Name):
 			record.Result = "拒绝"
 			record.Detail = "核心进程保护"
