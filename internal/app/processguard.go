@@ -113,49 +113,59 @@ func (s *Service) startProcessGuardLocked() {
 	}
 	rules := append([]processguard.Rule(nil), s.guardStatus.Rules...)
 	handler := func(p processguard.Process) {
-		// WMI subscribes by executable name; always record what happened for
-		// that name so a missing path or a path mismatch cannot fail silently.
-		for _, rule := range rules {
-			if !strings.EqualFold(rule.Name, p.Name) {
-				continue
+		// Rules are matched only by normalized full executable path.
+		// Do not stop at the first same-name rule: multiple directories may
+		// contain executables with the same basename.
+		var matchedRule *processguard.Rule
+		nameMatched := false
+		for i := range rules {
+			if strings.EqualFold(strings.TrimSpace(rules[i].Name), strings.TrimSpace(p.Name)) {
+				nameMatched = true
 			}
-			s.logger.Info("进程存在监控发现规则进程", "name", p.Name, "pid", p.PID, "parent_pid", p.ParentPID, "path", p.Path, "creation_time", p.CreationTime, "rule_path", rule.Path)
-			record := processguard.Record{
-				Timestamp: time.Now().UTC().Format(time.RFC3339Nano),
-				Name: p.Name, PID: p.PID, ParentPID: p.ParentPID,
-				ParentName: p.ParentName, Path: p.Path,
+			if processguard.Match(rules[i], p, processguard.Process{}) {
+				matchedRule = &rules[i]
+				break
 			}
-			switch {
-			case p.Path == "" || p.CreationTime == 0:
-				record.Result = "失败"
-				record.Detail = "已发现目标进程，但无法读取完整路径或创建时间"
-			case !processguard.Match(rule, p, processguard.Process{}):
-				record.Result = "跳过"
-				record.Detail = "进程名称相同，但完整路径与拦截规则不一致；规则路径：" + rule.Path
-			case processguard.IsProtected(p.Name):
-				record.Result = "拒绝"
-				record.Detail = "核心进程保护"
-			default:
-				if killErr := elevation.TerminateProcess(p.PID, p.CreationTime, p.Path); killErr != nil {
-					record.Result = "失败"
-					record.Detail = killErr.Error()
-				} else {
-					record.Result = "已结束"
-					record.Detail = "进程存在监控发现后已结束"
-				}
-			}
-			s.guardMu.Lock()
-			s.guardStatus.History = append(s.guardStatus.History, record)
-			if len(s.guardStatus.History) > 100 {
-				s.guardStatus.History = append([]processguard.Record(nil), s.guardStatus.History[len(s.guardStatus.History)-100:]...)
-			}
-			if saveErr := s.persistProcessGuardLocked(); saveErr != nil {
-				s.logger.Error("保存进程拦截历史失败", "error", saveErr)
-			}
-			s.guardMu.Unlock()
-			s.logger.Info("进程启动限制处理结果", "name", p.Name, "pid", p.PID, "parent_pid", p.ParentPID, "path", p.Path, "result", record.Result, "detail", record.Detail)
+		}
+		if !nameMatched {
 			return
 		}
+
+		s.logger.Info("进程存在监控发现规则进程", "name", p.Name, "pid", p.PID, "parent_pid", p.ParentPID, "path", p.Path, "creation_time", p.CreationTime)
+		record := processguard.Record{
+			Timestamp: time.Now().UTC().Format(time.RFC3339Nano),
+			Name: p.Name, PID: p.PID, ParentPID: p.ParentPID,
+			ParentName: p.ParentName, Path: p.Path,
+		}
+		switch {
+		case p.Path == "":
+			record.Result = "失败"
+			record.Detail = "已发现目标进程，但无法读取完整映像路径"
+		case matchedRule == nil:
+			record.Result = "跳过"
+			record.Detail = "进程名称相同，但完整路径与所有对应拦截规则均不一致"
+		case processguard.IsProtected(p.Name):
+			record.Result = "拒绝"
+			record.Detail = "核心进程保护"
+		default:
+			if killErr := elevation.TerminateProcess(p.PID, p.Path); killErr != nil {
+				record.Result = "失败"
+				record.Detail = killErr.Error()
+			} else {
+				record.Result = "已结束"
+				record.Detail = "进程存在监控发现后已结束"
+			}
+		}
+		s.guardMu.Lock()
+		s.guardStatus.History = append(s.guardStatus.History, record)
+		if len(s.guardStatus.History) > 100 {
+			s.guardStatus.History = append([]processguard.Record(nil), s.guardStatus.History[len(s.guardStatus.History)-100:]...)
+		}
+		if saveErr := s.persistProcessGuardLocked(); saveErr != nil {
+			s.logger.Error("保存进程拦截历史失败", "error", saveErr)
+		}
+		s.guardMu.Unlock()
+		s.logger.Info("进程启动限制处理结果", "name", p.Name, "pid", p.PID, "parent_pid", p.ParentPID, "path", p.Path, "result", record.Result, "detail", record.Detail)
 	}
 	err := s.guard.Start(context.Background(), rules, func(ctx context.Context, rules []processguard.Rule, onProcess func(processguard.Process)) error {
 		s.logger.Info("正在请求管理员辅助进程启动进程存在状态监控", "rule_count", len(rules), "rules", rules)
