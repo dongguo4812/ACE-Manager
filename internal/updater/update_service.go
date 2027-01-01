@@ -281,8 +281,10 @@ func (s *UpdateService) CancelUpdate() error {
 	if s == nil { return errors.New("更新服务未初始化") }
 	s.updateMu.Lock()
 	cancel := s.updateCancel
+	stage, _ := s.progressStage.Load().(string)
 	s.updateMu.Unlock()
 	if cancel == nil { return errors.New("当前没有可取消的更新任务") }
+	if stage == "launching" || stage == "ready" { return errors.New("更新已进入安装阶段，无法取消") }
 	cancel()
 	return nil
 }
@@ -295,6 +297,25 @@ func (s *UpdateService) InstallUpdate() (resultErr error) {
 	if s == nil || s.latest == nil || s.asset == nil {
 		return errors.New("请先检查更新")
 	}
+	ctx, cancel := context.WithCancel(context.Background())
+	s.updateMu.Lock()
+	if s.updateCancel != nil {
+		s.updateMu.Unlock()
+		cancel()
+		return errors.New("更新任务正在进行")
+	}
+	s.updateCancel = cancel
+	s.updateMu.Unlock()
+	defer func() {
+		cancel()
+		s.updateMu.Lock()
+		s.updateCancel = nil
+		s.updateMu.Unlock()
+		if errors.Is(ctx.Err(), context.Canceled) {
+			s.progressStage.Store("cancelled")
+			if resultErr == nil { resultErr = errors.New("更新已取消") }
+		}
+	}()
 	s.progressDownloaded.Store(0)
 	s.progressTotal.Store(0)
 	s.progressStartedAt.Store(0)
@@ -321,10 +342,19 @@ func (s *UpdateService) InstallUpdate() (resultErr error) {
 		if err != nil { return fmt.Errorf("创建更新临时目录失败：%w", err) }
 	}
 	packagePath := filepath.Join(tempDir, s.asset.Name)
-	if err := s.downloadAndVerify(packagePath); err != nil {
-		// Keep the partial package so the next attempt (including after an app restart)
-		// can continue from the last successfully written byte.
+	if err := s.downloadAndVerify(ctx, packagePath); err != nil {
+		if errors.Is(ctx.Err(), context.Canceled) {
+			_ = os.RemoveAll(tempDir)
+			s.progressStage.Store("cancelled")
+			return errors.New("更新已取消")
+		}
+		// Keep non-cancelled partial downloads so a later attempt can resume.
 		return err
+	}
+	if err := ctx.Err(); err != nil {
+		_ = os.RemoveAll(tempDir)
+		s.progressStage.Store("cancelled")
+		return errors.New("更新已取消")
 	}
 	task := map[string]any{
 		"pid": os.Getpid(),
