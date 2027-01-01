@@ -112,22 +112,12 @@ func scanNativeProcesses(filter map[string]struct{}) ([]Process, error) {
 		entry := (*pgSystemProcessInformation)(unsafe.Pointer(base + offset))
 		pid := uint32(entry.UniqueProcessID)
 		parentPID := uint32(entry.InheritedFromUniqueProcessID)
-		name := processImageName(entry.ImageName, base, end)
-		created := uint64(entry.CreateTime)
-
 		if pid != 0 {
-			path, pathCreated := processDetailsWithBuffer(pid, pathBuffer)
-			if pathCreated != 0 {
-				created = pathCreated
-			}
+			path := processImagePathWithBuffer(pid, pathBuffer)
 			if matchesProcessPath(filter, path) {
-				name = filepath.Base(path)
-				if name == "" {
-					name = fmt.Sprintf("PID %d", pid)
-				}
+				name := filepath.Base(path)
 				out = append(out, Process{
-					PID: pid, ParentPID: parentPID, Name: name,
-					Path: path, CreationTime: created,
+					PID: pid, ParentPID: parentPID, Name: name, Path: path,
 				})
 			}
 		}
@@ -284,17 +274,14 @@ func (s *wmiProcessScanner) scan(filter map[string]struct{}) ([]Process, error) 
 		// The executable path is the sole rule-matching key. If WMI cannot
 		// provide it, try reading the same PID's full image path directly;
 		// if that also fails, this entry simply cannot match a rule.
-		var created uint64
 		if strings.TrimSpace(path) == "" {
-			path, created = processDetails(pid)
-		} else {
-			_, created = processDetails(pid)
+			path = processImagePath(pid)
 		}
 		if !matchesProcessPath(filter, path) {
 			continue
 		}
 		name := filepath.Base(path)
-		out = append(out, Process{PID: pid, ParentPID: parentPID, Name: name, Path: path, CreationTime: created})
+		out = append(out, Process{PID: pid, ParentPID: parentPID, Name: name, Path: path})
 	}
 	if len(out) == 0 && filter == nil { return nil, fmt.Errorf("WMI 查询到 %d 个条目，但未能读取任何有效 PID", count) }
 	return out, nil
@@ -386,11 +373,11 @@ func VerifyProcessIdentity(snapshot Process) (Process, error) {
 	}, nil
 }
 
-func processDetails(pid uint32) (string, uint64) {
-	return processDetailsWithBuffer(pid, make([]uint16, 32768))
+func processImagePath(pid uint32) string {
+	return processImagePathWithBuffer(pid, make([]uint16, 32768))
 }
 
-func processDetailsWithBuffer(pid uint32, buf []uint16) (string, uint64) {
+func processImagePathWithBuffer(pid uint32, buf []uint16) string {
 	if pid == 0 || len(buf) == 0 {
 		return "", 0
 	}
@@ -405,12 +392,7 @@ func processDetailsWithBuffer(pid uint32, buf []uint16) (string, uint64) {
 	if ok, _, _ := pgQueryImage.Call(h, 0, uintptr(unsafe.Pointer(&buf[0])), uintptr(unsafe.Pointer(&n))); ok != 0 {
 		path = syscall.UTF16ToString(buf[:n])
 	}
-	var created, exited, kernel, user syscall.Filetime
-	var creation uint64
-	if ok, _, _ := pgGetProcessTimes.Call(h, uintptr(unsafe.Pointer(&created)), uintptr(unsafe.Pointer(&exited)), uintptr(unsafe.Pointer(&kernel)), uintptr(unsafe.Pointer(&user))); ok != 0 {
-		creation = uint64(created.HighDateTime)<<32 | uint64(created.LowDateTime)
-	}
-	return path, creation
+	return path
 }
 
 func creationTime(pid uint32) uint64 {
@@ -419,8 +401,7 @@ func creationTime(pid uint32) uint64 {
 }
 
 func imagePath(pid uint32) string {
-	path, _ := processDetails(pid)
-	return path
+	return processImagePath(pid)
 }
 
 func Watch(ctx context.Context, rules []Rule, onProcess func(Process)) error {
