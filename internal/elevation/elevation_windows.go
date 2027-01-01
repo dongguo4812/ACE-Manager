@@ -349,7 +349,6 @@ func serveHelper(conn net.Conn, eventConn net.Conn) error {
 				emit(helperEvent{Type:"monitor",Events:[]processwatch.Event{event}})
 			}, func(watchErr error) {
 				event := processwatch.Event{Type: "diagnostic", ProcessName: "ACE-WMI", ProcessID: 1, Timestamp: time.Now().UTC().Format(time.RFC3339Nano), Detail: watchErr.Error()}
-				select { case events <- event: default: }
 				emit(helperEvent{Type:"monitor",Events:[]processwatch.Event{event}})
 			})
 			if startErr != nil {
