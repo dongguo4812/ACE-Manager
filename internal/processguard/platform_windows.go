@@ -93,6 +93,29 @@ func scanProcesses(filter map[string]struct{}) ([]Process, error) {
 }
 
 func scanNativeProcesses(filter map[string]struct{}) ([]Process, error) {
+	// An empty rule filter cannot match any process; avoid taking a system
+	// process snapshot when there are no candidate paths.
+	if filter != nil && len(filter) == 0 {
+		return []Process{}, nil
+	}
+
+	// SYSTEM_PROCESS_INFORMATION already contains the image name. Use it as
+	// a cheap prefilter so only same-name candidates require opening a process
+	// to resolve and verify its full executable path.
+	var nameFilter map[string]struct{}
+	if filter != nil {
+		nameFilter = make(map[string]struct{}, len(filter))
+		for fullPath := range filter {
+			name := strings.ToLower(filepath.Base(fullPath))
+			if name != "" && name != "." {
+				nameFilter[name] = struct{}{}
+			}
+		}
+		if len(nameFilter) == 0 {
+			return []Process{}, nil
+		}
+	}
+
 	buffer, err := querySystemProcessInformation()
 	if err != nil {
 		return nil, err
@@ -100,6 +123,7 @@ func scanNativeProcesses(filter map[string]struct{}) ([]Process, error) {
 	defer runtime.KeepAlive(buffer)
 
 	base := uintptr(unsafe.Pointer(&buffer[0]))
+	end := base + uintptr(len(buffer))
 	headerSize := unsafe.Sizeof(pgSystemProcessInformation{})
 	out := make([]Process, 0, 256)
 	pathBuffer := make([]uint16, 32768)
@@ -112,6 +136,15 @@ func scanNativeProcesses(filter map[string]struct{}) ([]Process, error) {
 		pid := uint32(entry.UniqueProcessID)
 		parentPID := uint32(entry.InheritedFromUniqueProcessID)
 		if pid != 0 {
+			imageName := processImageName(entry.ImageName, base, end)
+			if nameFilter != nil && imageName != "" {
+				if _, candidate := nameFilter[strings.ToLower(filepath.Base(imageName))]; !candidate {
+					goto nextEntry
+				}
+			}
+
+			// If ImageName is unavailable, conservatively resolve the full
+			// path rather than risk skipping a matching process.
 			path := processImagePathWithBuffer(pid, pathBuffer)
 			if matchesProcessPath(filter, path) {
 				name := filepath.Base(path)
@@ -121,6 +154,7 @@ func scanNativeProcesses(filter map[string]struct{}) ([]Process, error) {
 			}
 		}
 
+	nextEntry:
 		next := entry.NextEntryOffset
 		if next == 0 {
 			break
