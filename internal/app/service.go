@@ -67,9 +67,17 @@ type priorityPolicyRecord struct {
 type ProcessMonitorStatus struct {
 	State string `json:"state"`
 	StartedAt string `json:"startedAt"`
+	Sequence uint64 `json:"sequence"`
 	Events []processwatch.Event `json:"events"`
 	ActiveProcesses []processwatch.Event `json:"activeProcesses"`
 	Error string `json:"error"`
+}
+
+type ProcessMonitorUpdate struct {
+	Sequence uint64 `json:"sequence"`
+	Event *processwatch.Event `json:"event,omitempty"`
+	State string `json:"state,omitempty"`
+	Error string `json:"error,omitempty"`
 }
 
 type Service struct {
@@ -89,6 +97,7 @@ type Service struct {
 	priorityPolicies map[string]priorityPolicyRecord
 	scans map[string]*scanTask
 	processMonitor func() `json:"-"`
+	monitorEventEmitter func(any) `json:"-"`
 	minimizeToTrayChanged func(bool) `json:"-"`
 	monitorStatus ProcessMonitorStatus
 	guardMu sync.Mutex
@@ -172,6 +181,13 @@ func (s *Service) SetMinimizeToTrayChanged(callback func(bool)) {
 	s.mu.Lock()
 	s.minimizeToTrayChanged = callback
 	s.mu.Unlock()
+}
+
+// SetMonitorEventEmitter registers the Wails event bridge for incremental monitor updates.
+func (s *Service) SetMonitorEventEmitter(callback func(any)) {
+	s.monitorMu.Lock()
+	s.monitorEventEmitter = callback
+	s.monitorMu.Unlock()
 }
 
 // migrateLegacyApplicationData copies known persistent files from the former
