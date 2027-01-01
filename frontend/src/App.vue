@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import {computed,onMounted,onUnmounted,ref,watch} from "vue";
+import {Events} from "@wailsio/runtime";
 import {Service} from "../bindings/github.com/dongguo4812/ACE-Manager/internal/app";
 type PageKey="overview"|"instances"|"monitor"|"optimizer"|"guard"|"settings";
 type ACEInstance={path:string;version:string;sha256:string;signature:string;signatureStatus:string;signer:string;signatureDetail:string;change?:string;previousSha256?:string;manuallyVerified:boolean;verifiedAt?:string};
 type ScanStatus={id:string;state:string;currentPath:string;scannedDirectories:number;foundCandidates:number;instances:ACEInstance[];issues:{path:string;error:string;category:string}[];error:string};
 type ProcessEvent={type:string;processName:string;processId:number;parentProcessId:number;parentProcessName:string;parentExecutablePath:string;executablePath:string;timestamp:string;detail?:string};
-type MonitorStatus={state:string;startedAt:string;events:ProcessEvent[];activeProcesses:ProcessEvent[];error:string};
+type MonitorStatus={state:string;startedAt:string;sequence:number;events:ProcessEvent[];activeProcesses:ProcessEvent[];error:string};
+type MonitorUpdate={sequence:number;event?:ProcessEvent;state?:string;error?:string};
 type ACEProcessPriority={processName:string;processId:number;priorityClass:number;priorityManaged:boolean;error:string};
 type UpdateInfo={currentVersion:string;hasRelease:boolean;latestVersion:string;releaseName:string;releaseNotes:string;releaseUrl:string;publishedAt:string;updateAvailable:boolean;currentNewer:boolean;packageType:string;assetName:string;assetSize:number};
 type UpdateProgress={stage:string;percentage:number;downloaded:number;total:number;speed:number};
@@ -17,16 +19,19 @@ const guardProcesses=ref<GuardProcess[]>([]),selectedGuardPids=ref<number[]>([])
 const guardChildPids=computed(()=>new Set(guardProcesses.value.map(p=>p.parentPid))),visibleGuardProcesses=computed(()=>{const collapsed=new Set(collapsedGuardPids.value),visible:GuardProcess[]=[];let hiddenDepth=-1;for(const p of guardProcesses.value){const depth=p.depth||0;if(hiddenDepth>=0){if(depth>hiddenDepth)continue;hiddenDepth=-1}visible.push(p);if(collapsed.has(p.pid))hiddenDepth=depth}return visible});
 const activePage=ref<PageKey>("overview"),retentionDays=ref(30),logDirectory=ref(""),autoStartMonitor=ref(false),launchAtLogin=ref(false),minimizeToTray=ref(false),generalSettingsLoaded=ref(false),saving=ref(false),settingsMessage=ref(""),settingsError=ref(false),customRoot=ref(""),scanRoots=ref<string[]>([]),scanStatus=ref<ScanStatus|null>(null),scanError=ref("");
 const priorityMeasurements=ref<ACEProcessPriority[]>([]),priorityError=ref(""),priorityLoading=ref(false),priorityBusyPid=ref(0),priorityMessage=ref("");
-const currentAppVersion=ref(""),updateInfo=ref<UpdateInfo|null>(null),updateChecking=ref(false),updateInstalling=ref(false),updateError=ref(""),updateCheckedAt=ref(""),updateProgress=ref<UpdateProgress>({stage:"idle",percentage:0,downloaded:0,total:0,speed:0});let updatePollHandle:ReturnType<typeof setInterval>|undefined;const scanning=computed(()=>scanStatus.value?.state==="running");const monitorStatus=ref<MonitorStatus>({state:"stopped",startedAt:"",events:[],activeProcesses:[],error:""});let pollHandle:ReturnType<typeof setInterval>|undefined;let guardPollHandle:ReturnType<typeof setInterval>|undefined;let monitorPollHandle:ReturnType<typeof setInterval>|undefined;
+const currentAppVersion=ref(""),updateInfo=ref<UpdateInfo|null>(null),updateChecking=ref(false),updateInstalling=ref(false),updateError=ref(""),updateCheckedAt=ref(""),updateProgress=ref<UpdateProgress>({stage:"idle",percentage:0,downloaded:0,total:0,speed:0});let updatePollHandle:ReturnType<typeof setInterval>|undefined;const scanning=computed(()=>scanStatus.value?.state==="running");const monitorStatus=ref<MonitorStatus>({state:"stopped",startedAt:"",sequence:0,events:[],activeProcesses:[],error:""});let pollHandle:ReturnType<typeof setInterval>|undefined;let guardPollHandle:ReturnType<typeof setInterval>|undefined;let monitorLastSequence=0;let monitorSnapshotLoading=false;let pendingMonitorUpdates:MonitorUpdate[]=[];let monitorEventUnsubscribe:(()=>void)|undefined;
 const pageTitle=computed(()=>({overview:"运行概览",instances:"ACE 实例",monitor:"进程监控",optimizer:"进程优化",guard:"进程启动限制",settings:"设置"}[activePage.value]));
 const monitorButtonLabel=computed(()=>monitorStatus.value.state==="running"?"停止监控":"启动监控");
 const monitorButtonDisabled=computed(()=>monitorStatus.value.state==="starting"||monitorStatus.value.state==="stopping");
 const navItems:{key:PageKey;label:string;icon:string;hint?:string}[]=[{key:"overview",label:"概览",icon:"◫"},{key:"instances",label:"ACE 实例",icon:"▣"},{key:"monitor",label:"进程监控",icon:"⌁"},{key:"optimizer",label:"进程优化",icon:"◈"},{key:"guard",label:"进程启动限制",icon:"⊘"},{key:"settings",label:"设置",icon:"⚙"}];
-onMounted(async()=>{try{currentAppVersion.value=await Service.GetAppVersion();const s=await Service.GetLogSettings();retentionDays.value=s.retentionDays;logDirectory.value=s.logDirectory;autoStartMonitor.value=s.autoStartMonitor;launchAtLogin.value=s.launchAtLogin;minimizeToTray.value=s.minimizeToTray;generalSettingsLoaded.value=true;if(autoStartMonitor.value)await startMonitor();await refreshGuardStatus()}catch(e){generalSettingsLoaded.value=true;console.error("加载应用设置失败",e)}});
-onUnmounted(()=>{if(pollHandle)clearInterval(pollHandle);if(guardPollHandle)clearInterval(guardPollHandle);if(monitorPollHandle)clearInterval(monitorPollHandle);if(updatePollHandle)clearInterval(updatePollHandle)});
+onMounted(async()=>{
+ monitorEventUnsubscribe=Events.On("process-monitor:update",(message:{data:MonitorUpdate})=>handleMonitorUpdate(message.data));
+ try{currentAppVersion.value=await Service.GetAppVersion();const s=await Service.GetLogSettings();retentionDays.value=s.retentionDays;logDirectory.value=s.logDirectory;autoStartMonitor.value=s.autoStartMonitor;launchAtLogin.value=s.launchAtLogin;minimizeToTray.value=s.minimizeToTray;generalSettingsLoaded.value=true;if(autoStartMonitor.value)await startMonitor();await refreshGuardStatus()}catch(e){generalSettingsLoaded.value=true;console.error("加载应用设置失败",e)}
+});
+onUnmounted(()=>{monitorEventUnsubscribe?.();if(pollHandle)clearInterval(pollHandle);if(guardPollHandle)clearInterval(guardPollHandle);if(updatePollHandle)clearInterval(updatePollHandle)});
 watch(activePage,page=>{
  if(page==="optimizer"&&monitorStatus.value.state==="running")void refreshPriorities();
- if(page==="instances"||page==="monitor"||page==="optimizer")void refreshMonitor();else syncMonitorPolling();
+ if(page==="instances"||page==="monitor"||page==="optimizer")void refreshMonitor();
  if(page==="guard")void refreshGuardStatus();else syncGuardPolling();
 });
 function addScanRoot(){const v=customRoot.value.trim();if(v&&!scanRoots.value.some(x=>x.toLowerCase()===v.toLowerCase()))scanRoots.value.push(v);customRoot.value=""}
@@ -34,26 +39,49 @@ function removeScanRoot(v:string){scanRoots.value=scanRoots.value.filter(x=>x!==
 async function startScan(){if(scanning.value)return;scanError.value="";scanStatus.value=null;try{const id=await Service.StartACEScan(scanRoots.value);await refreshScan(id);if(pollHandle)clearInterval(pollHandle);pollHandle=setInterval(()=>void refreshScan(id),500)}catch(e){scanError.value=String(e)}}
 async function refreshScan(id:string){try{const s=await Service.GetACEScanStatus(id);scanStatus.value=s;if(s.state!=="running"&&pollHandle){clearInterval(pollHandle);pollHandle=undefined}}catch(e){scanError.value=String(e);if(pollHandle)clearInterval(pollHandle);pollHandle=undefined}}
 async function cancelScan(){if(scanStatus.value&&scanning.value){try{await Service.CancelACEScan(scanStatus.value.id)}catch(e){scanError.value=String(e)}}}
-function syncMonitorPolling(){
- const pageNeedsMonitorStatus=activePage.value==="instances"||activePage.value==="monitor"||activePage.value==="optimizer";
- const shouldPoll=pageNeedsMonitorStatus&&monitorStatus.value.state==="running";
- if(shouldPoll&&!monitorPollHandle)monitorPollHandle=setInterval(()=>void refreshMonitor(),1000);
- else if(!shouldPoll&&monitorPollHandle){clearInterval(monitorPollHandle);monitorPollHandle=undefined}
+function syncMonitorDerivedState(){
+ if(monitorStatus.value.state!=="running"){priorityMeasurements.value=[];return}
+ const active=monitorStatus.value.activeProcesses||[];
+ priorityMeasurements.value=priorityMeasurements.value.filter(item=>active.some(p=>p.processId===item.processId&&p.processName.toLowerCase()===item.processName.toLowerCase()));
+ const hasUnloadedACE=active.some(p=>(p.processName.toLowerCase()==="sguard64.exe"||p.processName.toLowerCase()==="sguardsvc64.exe")&&!priorityMeasurements.value.some(item=>item.processId===p.processId));
+ if(activePage.value==="optimizer"&&hasUnloadedACE&&!priorityLoading.value&&!priorityError.value)void refreshPriorities();
+}
+function applyMonitorUpdate(update:MonitorUpdate){
+ if(update.state){monitorStatus.value.state=update.state;monitorStatus.value.error=update.error||""}
+ if(!update.event)return;
+ if(update.sequence<=monitorLastSequence)return;
+ if(update.sequence!==monitorLastSequence+1){void refreshMonitor();return}
+ monitorLastSequence=update.sequence;
+ monitorStatus.value.sequence=update.sequence;
+ monitorStatus.value.events=[...(monitorStatus.value.events||[]),update.event].slice(-200);
+ const event=update.event;
+ if(event.type==="start"||event.type==="snapshot"){
+  const index=monitorStatus.value.activeProcesses.findIndex(p=>p.processId===event.processId);
+  if(index>=0)monitorStatus.value.activeProcesses[index]=event;
+  else monitorStatus.value.activeProcesses=[...monitorStatus.value.activeProcesses,event];
+ }else if(event.type==="stop"){
+  monitorStatus.value.activeProcesses=monitorStatus.value.activeProcesses.filter(p=>!(p.processId===event.processId&&p.processName.toLowerCase()===event.processName.toLowerCase()));
+ }
+ syncMonitorDerivedState();
+}
+function handleMonitorUpdate(update:MonitorUpdate){
+ if(!update)return;
+ if(update.state){monitorStatus.value.state=update.state;monitorStatus.value.error=update.error||""}
+ if(monitorSnapshotLoading){if(update.event)pendingMonitorUpdates.push(update);return}
+ applyMonitorUpdate(update);
 }
 async function refreshMonitor(){
+ monitorSnapshotLoading=true;
  try{
-  monitorStatus.value=await Service.GetProcessMonitorStatus();
-  syncMonitorPolling();
-  if(monitorStatus.value.state!=="running"){
-   priorityMeasurements.value=[];
-  }else{
-   const active=monitorStatus.value.activeProcesses||[];
-   priorityMeasurements.value=priorityMeasurements.value.filter(item=>active.some(p=>p.processId===item.processId&&p.processName.toLowerCase()===item.processName.toLowerCase()));
-   const hasUnloadedACE=active.some(p=>(p.processName.toLowerCase()==="sguard64.exe"||p.processName.toLowerCase()==="sguardsvc64.exe")&&!priorityMeasurements.value.some(item=>item.processId===p.processId));
-   if(activePage.value==="optimizer"&&hasUnloadedACE&&!priorityLoading.value&&!priorityError.value)void refreshPriorities();
-  }
-  if((monitorStatus.value.state==="stopped"||monitorStatus.value.state==="error")&&monitorPollHandle){clearInterval(monitorPollHandle);monitorPollHandle=undefined}
+  const snapshot=await Service.GetProcessMonitorStatus();
+  monitorStatus.value=snapshot;
+  monitorLastSequence=snapshot.sequence||0;
+  const pending=pendingMonitorUpdates.sort((a,b)=>a.sequence-b.sequence);
+  pendingMonitorUpdates=[];
+  for(const update of pending)applyMonitorUpdate(update);
+  syncMonitorDerivedState();
  }catch(e){monitorStatus.value.error=String(e)}
+ finally{monitorSnapshotLoading=false}
 }
 async function startMonitor(){try{await Service.StartProcessMonitor();await refreshMonitor();if(activePage.value==="optimizer")await refreshPriorities()}catch(e){monitorStatus.value.error=String(e);await refreshMonitor()}}
 async function stopMonitor(){try{await Service.StopProcessMonitor();await refreshMonitor()}catch(e){monitorStatus.value.error=String(e)}}
