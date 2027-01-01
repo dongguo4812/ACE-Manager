@@ -46,8 +46,8 @@ func (s *Service) GetUpdateProgress() UpdateProgress {
 }
 
 func (s *Service) CancelUpdate() error {
-\tif s.updateService == nil { return fmt.Errorf("应用内更新服务未初始化") }
-\treturn s.updateService.CancelUpdate()
+	if s.updateService == nil { return fmt.Errorf("应用内更新服务未初始化") }
+	return s.updateService.CancelUpdate()
 }
 
 func (s *Service) InstallUpdate() error {
