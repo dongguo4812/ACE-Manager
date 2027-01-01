@@ -19,7 +19,7 @@ const guardProcesses=ref<GuardProcess[]>([]),selectedGuardPids=ref<number[]>([])
 const guardChildPids=computed(()=>new Set(guardProcesses.value.map(p=>p.parentPid))),visibleGuardProcesses=computed(()=>{const collapsed=new Set(collapsedGuardPids.value),visible:GuardProcess[]=[];let hiddenDepth=-1;for(const p of guardProcesses.value){const depth=p.depth||0;if(hiddenDepth>=0){if(depth>hiddenDepth)continue;hiddenDepth=-1}visible.push(p);if(collapsed.has(p.pid))hiddenDepth=depth}return visible});
 const activePage=ref<PageKey>("overview"),retentionDays=ref(30),logDirectory=ref(""),autoStartMonitor=ref(false),launchAtLogin=ref(false),minimizeToTray=ref(false),generalSettingsLoaded=ref(false),saving=ref(false),settingsMessage=ref(""),settingsError=ref(false),customRoot=ref(""),scanRoots=ref<string[]>([]),scanStatus=ref<ScanStatus|null>(null),scanError=ref("");
 const priorityMeasurements=ref<ACEProcessPriority[]>([]),priorityError=ref(""),priorityLoading=ref(false),priorityBusyPid=ref(0),priorityMessage=ref("");
-const currentAppVersion=ref(""),updateInfo=ref<UpdateInfo|null>(null),updateChecking=ref(false),updateInstalling=ref(false),updateError=ref(""),updateCheckedAt=ref(""),updateProgress=ref<UpdateProgress>({stage:"idle",percentage:0,downloaded:0,total:0,speed:0});let updatePollHandle:ReturnType<typeof setInterval>|undefined;const scanning=computed(()=>scanStatus.value?.state==="running");const monitorStatus=ref<MonitorStatus>({state:"stopped",startedAt:"",sequence:0,events:[],activeProcesses:[],error:""});let pollHandle:ReturnType<typeof setInterval>|undefined;let guardEventUnsubscribe:(()=>void)|undefined;let monitorLastSequence=0;let monitorSnapshotLoading=false;let monitorNeedsResync=false;let monitorRefreshInFlight:Promise<void>|null=null;let pendingMonitorUpdates:MonitorUpdate[]=[];let monitorEventUnsubscribe:(()=>void)|undefined;
+const currentAppVersion=ref(""),updateInfo=ref<UpdateInfo|null>(null),updateChecking=ref(false),updateInstalling=ref(false),updateCancelling=ref(false),updateError=ref(""),updateCheckedAt=ref(""),updateProgress=ref<UpdateProgress>({stage:"idle",percentage:0,downloaded:0,total:0,speed:0});let updatePollHandle:ReturnType<typeof setInterval>|undefined;const scanning=computed(()=>scanStatus.value?.state==="running");const monitorStatus=ref<MonitorStatus>({state:"stopped",startedAt:"",sequence:0,events:[],activeProcesses:[],error:""});let pollHandle:ReturnType<typeof setInterval>|undefined;let guardEventUnsubscribe:(()=>void)|undefined;let monitorLastSequence=0;let monitorSnapshotLoading=false;let monitorNeedsResync=false;let monitorRefreshInFlight:Promise<void>|null=null;let pendingMonitorUpdates:MonitorUpdate[]=[];let monitorEventUnsubscribe:(()=>void)|undefined;
 const pageTitle=computed(()=>({overview:"运行概览",instances:"ACE 实例",monitor:"进程监控",optimizer:"进程优化",guard:"进程启动限制",settings:"设置"}[activePage.value]));
 const monitorButtonLabel=computed(()=>monitorStatus.value.state==="running"?"停止监控":"启动监控");
 const monitorButtonDisabled=computed(()=>monitorStatus.value.state==="starting"||monitorStatus.value.state==="stopping");
@@ -152,7 +152,7 @@ async function checkForUpdates(){
  finally{updateChecking.value=false}
 }
 function updateStageLabel(stage:string){
- return ({preparing:"准备更新",downloading:"正在下载",verifying:"正在校验文件",ready:"校验完成",launching:"正在启动更新程序",idle:"等待更新"} as Record<string,string>)[stage]||stage;
+ return ({preparing:"准备更新",downloading:"正在下载",verifying:"正在校验文件",ready:"校验完成",launching:"正在启动更新程序",cancelled:"更新已取消",idle:"等待更新"} as Record<string,string>)[stage]||stage;
 }
 function formatBytes(value:number){
  if(value<1024)return value+" B";
@@ -171,7 +171,7 @@ async function installUpdate(){
  if(updatePollHandle)clearInterval(updatePollHandle);
  updatePollHandle=setInterval(()=>void refreshUpdateProgress(),300);
  try{await Service.InstallUpdate()}
- catch(e){updateError.value=String(e);updateInstalling.value=false;if(updatePollHandle){clearInterval(updatePollHandle);updatePollHandle=undefined}}
+ catch(e){updateError.value=updateCancelling.value?"更新已取消":String(e);updateInstalling.value=false;updateCancelling.value=false;if(updatePollHandle){clearInterval(updatePollHandle);updatePollHandle=undefined}}
 }
 async function saveGeneralSettings(){saving.value=true;settingsMessage.value="";try{await Service.SetMonitorAutoStart(autoStartMonitor.value);await Service.SetLaunchAtLogin(launchAtLogin.value);await Service.SetMinimizeToTray(minimizeToTray.value);settingsMessage.value="常规设置已保存";settingsError.value=false}catch(e){settingsMessage.value="保存失败："+String(e);settingsError.value=true}finally{saving.value=false}}
 watch([autoStartMonitor,launchAtLogin,minimizeToTray],()=>{if(generalSettingsLoaded.value)void saveGeneralSettings()});
