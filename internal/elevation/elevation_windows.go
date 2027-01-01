@@ -660,6 +660,20 @@ func (c *connection) call(req request) (response, error) {
 	return res, nil
 }
 
+// invokeWithoutRetry sends a best-effort command over the currently connected
+// helper session without starting or re-authorizing the elevated helper.
+// It is used by monitor shutdown and application cleanup paths.
+func invokeWithoutRetry(req request) error {
+	shared.mu.Lock()
+	c := shared.c
+	shared.mu.Unlock()
+	if c == nil {
+		return nil
+	}
+	_, err := c.call(req)
+	return err
+}
+
 // StartProcessMonitor 通过独立事件连接接收管理员辅助进程推送的 WMI 事件。
 func StartProcessMonitor(ctx context.Context,onEvent func(processwatch.Event),onError func(error))(func(),error){
 	id:=registerEventHandlers(eventHandlers{process:onEvent,monitorError:onError})
