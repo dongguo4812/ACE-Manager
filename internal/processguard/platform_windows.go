@@ -553,6 +553,12 @@ func consumeGuardProcessEvent(source *guardEventSource, eventType string, cache 
 	}
 	previous, ok := cache[pid]
 	if !ok || !strings.EqualFold(filepath.Base(previous.Path), name) { return nil }
+	// A PID may be reused before an older stop notification is consumed.
+	// If that PID currently has any process creation time, this stop event
+	// must not be applied to the cached (possibly newer) process instance.
+	if _, currentCreation := processDetails(pid); currentCreation != 0 {
+		return nil
+	}
 	delete(cache, pid)
 	previous.EventType = "stop"
 	if onProcess != nil { onProcess(previous) }
