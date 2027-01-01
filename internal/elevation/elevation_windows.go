@@ -285,6 +285,7 @@ func serveHelper(conn net.Conn, eventConn net.Conn) error {
 			sendDiagnostic := func(detail string) {
 				event := processwatch.Event{Type: "diagnostic", ProcessName: "ACE-AutoStart", ProcessID: 1, Timestamp: time.Now().UTC().Format(time.RFC3339Nano), Detail: detail}
 				select { case events <- event: default: }
+				emit(helperEvent{Type:"monitor",Events:[]processwatch.Event{event}})
 			}
 			var startErr error
 			monitor, startErr = processwatch.Start(context.Background(), func(event processwatch.Event) {
