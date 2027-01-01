@@ -86,6 +86,9 @@ func main() {
 		Assets:      application.AssetOptions{Handler: application.AssetFileServerFS(assets)},
 	})
 	service.SetUpdateQuitCallback(func() { app.Quit() })
+	service.SetMonitorEventEmitter(func(update any) {
+		app.Event.Emit("process-monitor:update", update)
+	})
 	window := app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Title: "ACE Manager", Width: 1180, Height: 760,
 		BackgroundColour: application.NewRGB(15, 20, 30),
