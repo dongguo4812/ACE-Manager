@@ -1,6 +1,7 @@
 package ace
 
 import (
+	"bufio"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -63,6 +64,7 @@ type signatureEvidence struct {
 	Status string `json:"status"`
 	Signer string `json:"signer"`
 	Message string `json:"message"`
+	Error string `json:"error,omitempty"`
 }
 
 func DefaultScanRoots() []string {
@@ -85,6 +87,16 @@ func Scan(roots []string, maxDepth int) ([]Instance, error) {
 func ScanContext(ctx context.Context, roots []string, maxDepth int, report func(ScanProgress)) (ScanResult, error) {
 	if maxDepth < 0 { return ScanResult{}, fmt.Errorf("最大扫描深度不能小于 0") }
 	result := ScanResult{Instances: []Instance{}, Issues: []ScanIssue{}}
+	var evidenceReader func(string) (signatureEvidence, error) = readWindowsEvidence
+	if runtime.GOOS == "windows" {
+		worker, workerErr := startWindowsEvidenceWorker(ctx)
+		if workerErr == nil {
+			defer worker.Close()
+			evidenceReader = worker.Read
+		} else {
+			result.Issues = append(result.Issues, ScanIssue{Path: "powershell.exe", Error: "无法启动复用的签名信息工作进程，将逐文件读取: " + workerErr.Error(), Category: "signature_worker"})
+		}
+	}
 	seen := map[string]bool{}
 	for _, root := range roots {
 		if err := ctx.Err(); err != nil { return result, err }
@@ -121,7 +133,7 @@ func ScanContext(ctx context.Context, roots []string, maxDepth int, report func(
 			key := strings.ToLower(filepath.Clean(path))
 			if seen[key] { return nil }
 			seen[key] = true
-			item, inspectErr := inspect(path)
+			item, inspectErr := inspectWithEvidence(path, evidenceReader)
 			if inspectErr != nil {
 				result.Issues = append(result.Issues, ScanIssue{Path: path, Error: inspectErr.Error(), Category: "file_inspection"})
 				return nil
@@ -140,6 +152,10 @@ func ScanContext(ctx context.Context, roots []string, maxDepth int, report func(
 }
 
 func inspect(path string) (Instance, error) {
+	return inspectWithEvidence(path, readWindowsEvidence)
+}
+
+func inspectWithEvidence(path string, readEvidence func(string) (signatureEvidence, error)) (Instance, error) {
 	file, err := os.Open(path)
 	if err != nil { return Instance{}, fmt.Errorf("打开候选文件失败: %w", err) }
 	defer file.Close()
@@ -156,7 +172,7 @@ func inspect(path string) (Instance, error) {
 		SignatureDetail: "当前平台尚未提供 Authenticode 验证",
 	}
 	if runtime.GOOS == "windows" {
-		evidence, evidenceErr := readWindowsEvidence(path)
+		evidence, evidenceErr := readEvidence(path)
 		if evidenceErr != nil {
 			item.SignatureDetail = "Windows 签名/版本信息读取失败: " + evidenceErr.Error()
 		} else {
@@ -181,8 +197,51 @@ func inspect(path string) (Instance, error) {
 	return item, nil
 }
 
+// windowsEvidenceWorker 在一次扫描期间复用同一个 PowerShell 进程，避免每个候选文件
+// 都重新创建 powershell.exe。请求和响应均使用单行 Base64(JSON/UTF-8) 协议。
+type windowsEvidenceWorker struct {
+	cmd *exec.Cmd
+	stdin io.WriteCloser
+	stdout *bufio.Reader
+}
+
+func startWindowsEvidenceWorker(ctx context.Context) (*windowsEvidenceWorker, error) {
+	const script = "$ErrorActionPreference='Stop'; while(($line=[Console]::In.ReadLine()) -ne $null){ try { $p=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($line)); $f=Get-Item -LiteralPath $p; $s=Get-AuthenticodeSignature -LiteralPath $p; $m=''; if($s.StatusMessage){$m=$s.StatusMessage}; $o=[pscustomobject]@{Version=$f.VersionInfo.FileVersion;Status=$s.Status.ToString();Signer=$(if($s.SignerCertificate){$s.SignerCertificate.Subject}else{''});Message=$m}; } catch { $o=[pscustomobject]@{Error=$_.Exception.Message}; }; $j=$o | ConvertTo-Json -Compress; [Console]::Out.WriteLine([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($j))); }"
+	cmd := exec.CommandContext(ctx, "powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script)
+	configureHiddenWindow(cmd)
+	stdin, err := cmd.StdinPipe()
+	if err != nil { return nil, err }
+	stdout, err := cmd.StdoutPipe()
+	if err != nil { return nil, err }
+	worker := &windowsEvidenceWorker{cmd: cmd, stdin: stdin, stdout: bufio.NewReader(stdout)}
+	cmd.Stderr = io.Discard
+	if err := cmd.Start(); err != nil { return nil, err }
+	return worker, nil
+}
+
+func (w *windowsEvidenceWorker) Read(path string) (signatureEvidence, error) {
+	if _, err := fmt.Fprintln(w.stdin, base64.StdEncoding.EncodeToString([]byte(path))); err != nil {
+		return signatureEvidence{}, fmt.Errorf("向 PowerShell 工作进程发送请求失败: %w", err)
+	}
+	line, err := w.stdout.ReadString('\n')
+	if err != nil { return signatureEvidence{}, fmt.Errorf("读取 PowerShell 工作进程响应失败: %w", err) }
+	evidence, err := decodeWindowsEvidence([]byte(strings.TrimSpace(line)))
+	if err != nil { return signatureEvidence{}, err }
+	if evidence.Error != "" { return signatureEvidence{}, fmt.Errorf("PowerShell 读取文件证据失败: %s", evidence.Error) }
+	return evidence, nil
+}
+
+func (w *windowsEvidenceWorker) Close() {
+	if w == nil { return }
+	_ = w.stdin.Close()
+	if err := w.cmd.Wait(); err != nil {
+		// 扫描取消时 CommandContext 会终止子进程；关闭阶段不覆盖原始扫描结果。
+		return
+	}
+}
+
 func readWindowsEvidence(path string) (signatureEvidence, error) {
-	// Pass the path as an argument, never interpolate it into PowerShell source.
+	// 独立调用（非批量扫描）仍使用一次性进程，路径通过环境变量传递而非拼接脚本。
 	const script = "$ErrorActionPreference='Stop'; $p=$env:ACE_MANAGER_FILE_PATH; $f=Get-Item -LiteralPath $p; $s=Get-AuthenticodeSignature -LiteralPath $p; $m=''; if($s.StatusMessage){$m=$s.StatusMessage}; $json=[pscustomobject]@{Version=$f.VersionInfo.FileVersion;Status=$s.Status.ToString();Signer=$(if($s.SignerCertificate){$s.SignerCertificate.Subject}else{''});Message=$m} | ConvertTo-Json -Compress; [Console]::Write([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($json)))"
 	cmd := exec.Command("powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script)
 	cmd.Env = append(os.Environ(), "ACE_MANAGER_FILE_PATH="+path)
