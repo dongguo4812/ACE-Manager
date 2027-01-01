@@ -48,27 +48,31 @@ type Status struct {
 
 type Watcher func(context.Context, []Rule, func(Process)) error
 
-// processNameFilter builds a case-insensitive executable-name filter.
+// processPathFilter builds a case-insensitive full-image-path filter.
 // A nil result means no filtering; a non-nil empty map matches no process.
-func processNameFilter(names []string) map[string]struct{} {
-	if names == nil {
+func processPathFilter(paths []string) map[string]struct{} {
+	if paths == nil {
 		return nil
 	}
-	filter := make(map[string]struct{}, len(names))
-	for _, name := range names {
-		name = strings.ToLower(strings.TrimSpace(name))
-		if name != "" {
-			filter[name] = struct{}{}
+	filter := make(map[string]struct{}, len(paths))
+	for _, path := range paths {
+		path = strings.ToLower(filepath.Clean(strings.TrimSpace(path)))
+		if path != "" && path != "." {
+			filter[path] = struct{}{}
 		}
 	}
 	return filter
 }
 
-func matchesProcessName(filter map[string]struct{}, name string) bool {
+func matchesProcessPath(filter map[string]struct{}, path string) bool {
 	if filter == nil {
 		return true
 	}
-	_, ok := filter[strings.ToLower(strings.TrimSpace(name))]
+	path = strings.ToLower(filepath.Clean(strings.TrimSpace(path)))
+	if path == "" || path == "." {
+		return false
+	}
+	_, ok := filter[path]
 	return ok
 }
 
