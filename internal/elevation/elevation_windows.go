@@ -273,10 +273,26 @@ func launchGameACE(executable string) error {
 	advapi := syscall.NewLazyDLL("advapi32.dll")
 	openProcessToken := advapi.NewProc("OpenProcessToken")
 	var token uintptr
-	if ok, _, callErr := openProcessToken.Call(currentProcess, 0x0001|0x0002|0x0008, uintptr(unsafe.Pointer(&token))); ok == 0 {
+	if ok, _, callErr := openProcessToken.Call(currentProcess, 0x0001|0x0002|0x0008|0x0020, uintptr(unsafe.Pointer(&token))); ok == 0 {
 		return fmt.Errorf("读取管理员 Helper 令牌失败: %w", callErr)
 	}
 	defer procCloseHandle.Call(token)
+
+	// CreateProcessAsUserW 要求调用方启用 SeIncreaseQuotaPrivilege。
+	lookupPrivilege := advapi.NewProc("LookupPrivilegeValueW")
+	adjustPrivileges := advapi.NewProc("AdjustTokenPrivileges")
+	privilegeName, _ := syscall.UTF16PtrFromString("SeIncreaseQuotaPrivilege")
+	var privileges tokenPrivileges
+	if ok, _, callErr := lookupPrivilege.Call(0, uintptr(unsafe.Pointer(privilegeName)), uintptr(unsafe.Pointer(&privileges.Privileges[0].Luid))); ok == 0 {
+		return fmt.Errorf("查询 SeIncreaseQuotaPrivilege 失败: %w", callErr)
+	}
+	privileges.PrivilegeCount = 1
+	privileges.Privileges[0].Attributes = 0x00000002
+	if ok, _, callErr := adjustPrivileges.Call(token, 0, uintptr(unsafe.Pointer(&privileges)), 0, 0, 0); ok == 0 {
+		return fmt.Errorf("启用 SeIncreaseQuotaPrivilege 失败: %w", callErr)
+	} else if errno, isErrno := callErr.(syscall.Errno); isErrno && errno == 1300 {
+		return fmt.Errorf("管理员 Helper 令牌未分配 SeIncreaseQuotaPrivilege")
+	}
 
 	createProcessAsUser := advapi.NewProc("CreateProcessAsUserW")
 	applicationName, err := syscall.UTF16PtrFromString(executable)
