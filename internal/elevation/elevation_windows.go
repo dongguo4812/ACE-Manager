@@ -38,6 +38,7 @@ type request struct {
 
 type response struct {
 	OK     bool                 `json:"ok"`
+	Running bool `json:"running,omitempty"`
 	Error  string               `json:"error,omitempty"`
 	Events []processwatch.Event `json:"events,omitempty"`
 	Priority *priority.PriorityState `json:"priority,omitempty"`
@@ -404,11 +405,26 @@ func serveHelper(conn net.Conn, eventConn net.Conn) error {
 				guardCancel()
 				guardCancel = nil
 			}
+		case "process_status":
+			if req.PID == 0 || strings.TrimSpace(req.Path) == "" || req.CreationTime == 0 { res.OK=false; res.Error="目标进程身份参数无效"; break }
+			h, _, openErr := kernel32.NewProc("OpenProcess").Call(0x00100000|0x1000, 0, uintptr(req.PID))
+			if h == 0 { if errno, ok := openErr.(syscall.Errno); ok && errno == 87 { res.Running=false; break }; res.OK=false; res.Error=fmt.Sprintf("检查目标进程失败: %v",openErr); break }
+			var pathBuffer [32768]uint16
+			pathLength := uint32(len(pathBuffer))
+			gotPath, _, pathErr := kernel32.NewProc("QueryFullProcessImageNameW").Call(h,0,uintptr(unsafe.Pointer(&pathBuffer[0])),uintptr(unsafe.Pointer(&pathLength)))
+			if gotPath == 0 { procCloseHandle.Call(h); res.OK=false; res.Error=fmt.Sprintf("读取目标进程映像路径失败: %v",pathErr); break }
+			currentPath := syscall.UTF16ToString(pathBuffer[:pathLength])
+			var created, exited, kernelTime, userTime syscall.Filetime
+			gotTimes, _, timesErr := kernel32.NewProc("GetProcessTimes").Call(h,uintptr(unsafe.Pointer(&created)),uintptr(unsafe.Pointer(&exited)),uintptr(unsafe.Pointer(&kernelTime)),uintptr(unsafe.Pointer(&userTime)))
+			if gotTimes == 0 { procCloseHandle.Call(h); res.OK=false; res.Error=fmt.Sprintf("读取目标进程创建时间失败: %v",timesErr); break }
+			currentCreation := uint64(created.HighDateTime)<<32 | uint64(created.LowDateTime)
+			if !strings.EqualFold(filepath.Clean(currentPath),filepath.Clean(req.Path)) || currentCreation != req.CreationTime { procCloseHandle.Call(h); res.Running=false; break }
+			waitResult, _, waitErr := kernel32.NewProc("WaitForSingleObject").Call(h,0)
+			procCloseHandle.Call(h)
+			switch waitResult { case 0: res.Running=false; case 0x102: res.Running=true; default: res.OK=false; res.Error=fmt.Sprintf("等待目标进程状态失败: %v",waitErr) }
 		case "process_terminate":
 			if err := enableDebugPrivilege(); err != nil { res.OK=false; res.Error=err.Error(); break }
-			if req.PID==0 || strings.TrimSpace(req.Path)=="" { res.OK=false; res.Error="目标进程 PID 或完整映像路径无效"; break }
-			// Open once, verify identity on this exact handle, then terminate the
-			// same handle. This avoids a PID-reuse race between verification and kill.
+			if req.PID==0 || strings.TrimSpace(req.Path)=="" || req.CreationTime==0 { res.OK=false; res.Error="目标进程 PID、创建时间或完整映像路径无效"; break }
 			h,_,openErr:=kernel32.NewProc("OpenProcess").Call(0x0001|0x1000,0,uintptr(req.PID))
 			if h==0 { res.OK=false; res.Error=fmt.Sprintf("打开目标进程失败: %v",openErr); break }
 			var pathBuffer [32768]uint16
@@ -416,9 +432,11 @@ func serveHelper(conn net.Conn, eventConn net.Conn) error {
 			gotPath,_,pathErr:=kernel32.NewProc("QueryFullProcessImageNameW").Call(h,0,uintptr(unsafe.Pointer(&pathBuffer[0])),uintptr(unsafe.Pointer(&pathLength)))
 			if gotPath==0 { procCloseHandle.Call(h); res.OK=false; res.Error=fmt.Sprintf("读取目标进程映像路径失败: %v",pathErr); break }
 			currentPath:=syscall.UTF16ToString(pathBuffer[:pathLength])
-			if !strings.EqualFold(filepath.Clean(currentPath),filepath.Clean(req.Path)) {
-				procCloseHandle.Call(h); res.OK=false; res.Error="目标进程身份或映像路径已变化，拒绝结束"; break
-			}
+			var created, exited, kernelTime, userTime syscall.Filetime
+			gotTimes,_,timesErr:=kernel32.NewProc("GetProcessTimes").Call(h,uintptr(unsafe.Pointer(&created)),uintptr(unsafe.Pointer(&exited)),uintptr(unsafe.Pointer(&kernelTime)),uintptr(unsafe.Pointer(&userTime)))
+			if gotTimes==0 { procCloseHandle.Call(h); res.OK=false; res.Error=fmt.Sprintf("读取目标进程创建时间失败: %v",timesErr); break }
+			currentCreation:=uint64(created.HighDateTime)<<32|uint64(created.LowDateTime)
+			if !strings.EqualFold(filepath.Clean(currentPath),filepath.Clean(req.Path)) || currentCreation!=req.CreationTime { procCloseHandle.Call(h); res.OK=false; res.Error="目标进程身份或映像路径已变化，拒绝结束"; break }
 			base:=strings.ToLower(filepath.Base(currentPath))
 			protected:=map[string]bool{"sguard64.exe":true,"sguardsvc64.exe":true,"leagueclient.exe":true,"leagueclientux.exe":true,"league of legends.exe":true,"riotclientservices.exe":true,"riotclientux.exe":true,"tfttencentclient.exe":true,"tfttencentclient-win64-shipping.exe":true}
 			if protected[base] { procCloseHandle.Call(h); res.OK=false; res.Error="目标属于 LOL/TFT/ACE 核心进程，拒绝结束"; break }
@@ -782,9 +800,18 @@ func Close() {
 
 
 // TerminateProcess 使用已连接或按需授权的管理员辅助进程结束目标；helper 会在同一进程句柄上核验 PID 对应的完整路径和核心进程保护名单。
-func TerminateProcess(pid uint32, path string) error {
-	res, err := invoke(request{Command:"process_terminate", PID:pid, Path:path})
+func TerminateProcess(pid uint32, path string, creationTime uint64) error {
+	res, err := invoke(request{Command:"process_terminate", PID:pid, Path:path, CreationTime:creationTime})
 	if err != nil { return err }
 	if !res.OK { return errors.New(res.Error) }
 	return nil
+}
+
+// IsProcessRunning checks the same process instance, not merely the PID.
+// A reused PID with a different creation time is treated as the original process having exited.
+func IsProcessRunning(pid uint32, path string, creationTime uint64) (bool, error) {
+	res, err := invoke(request{Command:"process_status", PID:pid, Path:path, CreationTime:creationTime})
+	if err != nil { return false, err }
+	if !res.OK { return false, errors.New(res.Error) }
+	return res.Running, nil
 }
