@@ -436,116 +436,133 @@ func Watch(ctx context.Context, rules []Rule, onProcess func(Process)) error {
 	return WatchWithStatus(ctx, rules, nil, onProcess)
 }
 
-// WatchWithStatus reports readiness after the presence-monitoring loop is initialized.
 func WatchWithStatus(ctx context.Context, rules []Rule, onReady func(string), onProcess func(Process)) error {
-	// Keep the COM apartment and WMI connection on one dedicated OS thread
-	// for the full lifetime of this watcher.
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
-
-	// This is a presence monitor, not a process-start event subscription.
-	// Scan only configured full image paths, and do so immediately so processes
-	// that were already running when monitoring began are handled.
-	paths := make([]string, 0, len(rules))
-	for _, rule := range rules {
-		paths = append(paths, rule.Path)
-	}
+	paths := rulePaths(rules)
 	pathFilter := processPathFilter(paths)
-	if len(pathFilter) == 0 {
-		return fmt.Errorf("进程拦截规则为空")
+	if len(pathFilter) == 0 { return fmt.Errorf("进程拦截规则为空") }
+	nameFilter := make(map[string]struct{}, len(rules))
+	for _, rule := range rules {
+		name := strings.ToLower(filepath.Base(strings.TrimSpace(rule.Path)))
+		if name != "" && name != "." { nameFilter[name] = struct{}{} }
 	}
-
-	comInitialized := false
-	var scanner *wmiProcessScanner
+	if len(nameFilter) == 0 { return fmt.Errorf("进程拦截规则未包含有效文件名") }
 	if err := ole.CoInitializeEx(0, ole.COINIT_MULTITHREADED); err != nil {
-		if onReady != nil {
-			onReady("初始化 WMI COM 失败，将使用 Native API 扫描并继续重试：" + err.Error())
+		return fmt.Errorf("初始化 WMI COM 失败: %w", err)
+	}
+	defer ole.CoUninitialize()
+	cache := make(map[uint32]Process)
+	readyReported := false
+	for ctx.Err() == nil {
+		startSource, stopSource, err := openGuardEventSources(nameFilter)
+		if err != nil {
+			if !readyReported && onReady != nil { onReady("建立 WMI 进程事件订阅失败，正在重试：" + err.Error()) }
+			if !waitForGuardRetry(ctx) { return nil }
+			continue
 		}
-	} else {
-		comInitialized = true
-		if opened, err := openWMIProcessScanner(); err != nil {
+		if !readyReported {
+			readyReported = true
 			if onReady != nil {
-				onReady("建立 WMI 连接失败，将使用 Native API 扫描：" + err.Error())
+				onReady(fmt.Sprintf("WMI 进程启动/退出事件监听已启动；规则完整路径：%s；仅对未退出实例每 10 秒检查并重试", strings.Join(paths, ", ")))
 			}
-		} else {
-			scanner = opened
 		}
+		var watchErr error
+		for ctx.Err() == nil {
+			if err := consumeGuardProcessEvent(startSource, "start", cache, nameFilter, pathFilter, onProcess); err != nil {
+				if ctx.Err() != nil { break }
+				if !isTimeout(err) { watchErr = fmt.Errorf("读取 WMI 进程启动事件失败: %w", err); break }
+			}
+			if err := consumeGuardProcessEvent(stopSource, "stop", cache, nameFilter, pathFilter, onProcess); err != nil {
+				if ctx.Err() != nil { break }
+				if !isTimeout(err) { watchErr = fmt.Errorf("读取 WMI 进程退出事件失败: %w", err); break }
+			}
+		}
+		startSource.Close()
+		stopSource.Close()
+		if ctx.Err() != nil { return nil }
+		if watchErr != nil && onReady != nil { onReady("WMI 事件监听中断，正在重新订阅：" + watchErr.Error()) }
+		if !waitForGuardRetry(ctx) { return nil }
 	}
-	defer func() {
-		// Release WMI COM objects before uninitializing the apartment.
-		if scanner != nil {
-			scanner.Close()
-		}
-		if comInitialized {
-			ole.CoUninitialize()
-		}
-	}()
+	return nil
+}
 
-	if onReady != nil {
-		onReady(fmt.Sprintf("进程存在状态轮询已启动；规则完整路径：%s；检查间隔：10 秒", strings.Join(rulePaths(rules), ", ")))
+type guardEventSource struct { dispatch *ole.IDispatch; variant *ole.VARIANT }
+
+func (s *guardEventSource) Close() {
+	if s == nil { return }
+	if s.variant != nil { s.variant.Clear(); s.variant = nil }
+	s.dispatch = nil
+}
+
+func openGuardEventSources(names map[string]struct{}) (*guardEventSource, *guardEventSource, error) {
+	unknown, err := oleutil.CreateObject("WbemScripting.SWbemLocator")
+	if err != nil { return nil, nil, fmt.Errorf("创建 WMI 定位器失败: %w", err) }
+	defer unknown.Release()
+	locator, err := unknown.QueryInterface(ole.IID_IDispatch)
+	if err != nil { return nil, nil, fmt.Errorf("获取 WMI 定位器接口失败: %w", err) }
+	defer locator.Release()
+	servicesVariant, err := oleutil.CallMethod(locator, "ConnectServer", ".", "root\\cimv2")
+	if err != nil { return nil, nil, fmt.Errorf("连接 WMI 服务失败: %w", err) }
+	defer servicesVariant.Clear()
+	services := servicesVariant.ToIDispatch()
+	if services == nil { return nil, nil, fmt.Errorf("WMI 服务接口无效") }
+	sortedNames := make([]string, 0, len(names))
+	for name := range names {
+		name = strings.ReplaceAll(name, "\\", "\\\\")
+		name = strings.ReplaceAll(name, "'", "\\'")
+		sortedNames = append(sortedNames, name)
 	}
+	sort.Strings(sortedNames)
+	conditions := make([]string, 0, len(sortedNames))
+	for _, name := range sortedNames { conditions = append(conditions, "ProcessName = '"+name+"'") }
+	where := strings.Join(conditions, " OR ")
+	startVariant, err := oleutil.CallMethod(services, "ExecNotificationQuery", "SELECT * FROM Win32_ProcessStartTrace WHERE ("+where+")", "WQL", 0)
+	if err != nil { return nil, nil, fmt.Errorf("订阅进程启动事件失败: %w", err) }
+	startDispatch := startVariant.ToIDispatch()
+	if startDispatch == nil { startVariant.Clear(); return nil, nil, fmt.Errorf("进程启动事件订阅无效") }
+	stopVariant, err := oleutil.CallMethod(services, "ExecNotificationQuery", "SELECT * FROM Win32_ProcessStopTrace WHERE ("+where+")", "WQL", 0)
+	if err != nil { startVariant.Clear(); return nil, nil, fmt.Errorf("订阅进程退出事件失败: %w", err) }
+	stopDispatch := stopVariant.ToIDispatch()
+	if stopDispatch == nil { startVariant.Clear(); stopVariant.Clear(); return nil, nil, fmt.Errorf("进程退出事件订阅无效") }
+	return &guardEventSource{dispatch:startDispatch, variant:startVariant}, &guardEventSource{dispatch:stopDispatch, variant:stopVariant}, nil
+}
 
-	scan := func() error {
-		filter := processPathFilter(rulePaths(rules))
-		var processes []Process
-		var wmiErr error
-		if scanner == nil && comInitialized {
-			// Retry connection establishment after an earlier connection failure.
-			if reopened, err := openWMIProcessScanner(); err == nil {
-				scanner = reopened
-			} else {
-				wmiErr = err
-			}
+func consumeGuardProcessEvent(source *guardEventSource, eventType string, cache map[uint32]Process, names, pathFilter map[string]struct{}, onProcess func(Process)) error {
+	variant, err := oleutil.CallMethod(source.dispatch, "NextEvent", 250)
+	if err != nil { return err }
+	defer variant.Clear()
+	object := variant.ToIDispatch()
+	if object == nil { return fmt.Errorf("WMI %s 事件对象为空", eventType) }
+	name := strings.TrimSpace(getString(object, "ProcessName"))
+	pid := getUint(object, "ProcessID")
+	if name == "" || pid == 0 { return fmt.Errorf("WMI %s 事件缺少进程标识", eventType) }
+	if _, ok := names[strings.ToLower(name)]; !ok { return nil }
+	if eventType == "start" {
+		path, created := processDetails(pid)
+		if path == "" || created == 0 || !matchesProcessPath(pathFilter, path) { return nil }
+		if previous, ok := cache[pid]; ok {
+			if previous.CreationTime == created { return nil }
+			previous.EventType = "stop"
+			if onProcess != nil { onProcess(previous) }
 		}
-		if scanner == nil {
-			if wmiErr == nil {
-				wmiErr = fmt.Errorf("WMI 连接当前不可用")
-			}
-		} else {
-			processes, wmiErr = scanner.scan(filter)
-			if wmiErr != nil {
-				// Drop a possibly stale connection; the next poll will reconnect.
-				scanner.Close()
-				scanner = nil
-			}
-		}
-		if wmiErr != nil {
-			native, nativeErr := scanNativeProcesses(filter)
-			if nativeErr == nil {
-				processes = native
-			} else {
-				return fmt.Errorf("WMI 枚举失败：%v；Native API 枚举失败：%w", wmiErr, nativeErr)
-			}
-		}
-		for _, p := range processes {
-			if !matchesProcessPath(pathFilter, p.Path) {
-				continue
-			}
-			// A scan returns one entry per process instance (PID). Never
-			// deduplicate by executable path: all same-path instances must
-			// reach the termination handler independently.
-			if onProcess != nil {
-				onProcess(p)
-			}
-		}
+		p := Process{PID:pid, ParentPID:getUint(object,"ParentProcessID"), Name:filepath.Base(path), Path:path, CreationTime:created, EventType:"start"}
+		cache[pid] = p
+		if onProcess != nil { onProcess(p) }
 		return nil
 	}
+	previous, ok := cache[pid]
+	if !ok || !strings.EqualFold(filepath.Base(previous.Path), name) { return nil }
+	delete(cache, pid)
+	previous.EventType = "stop"
+	if onProcess != nil { onProcess(previous) }
+	return nil
+}
 
-	if err := scan(); err != nil && onReady != nil {
-		onReady("首次进程存在状态扫描失败，将继续重试：" + err.Error())
-	}
-	ticker := time.NewTicker(10 * time.Second)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return nil
-		case <-ticker.C:
-			if err := scan(); err != nil && onReady != nil {
-				onReady("进程存在状态扫描失败，将继续重试：" + err.Error())
-			}
-		}
-	}
+func waitForGuardRetry(ctx context.Context) bool {
+	timer := time.NewTimer(time.Second)
+	defer timer.Stop()
+	select { case <-ctx.Done(): return false; case <-timer.C: return true }
 }
 
 func rulePaths(rules []Rule) []string {
