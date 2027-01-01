@@ -384,7 +384,6 @@ func serveHelper(conn net.Conn, eventConn net.Conn) error {
 			guardCtx, cancel := context.WithCancel(context.Background())
 			guardCancel = cancel
 			startMessage:=fmt.Sprintf("管理员辅助进程已接受进程存在状态监控请求；规则数=%d",len(req.Rules))
-			select {case guardDiagnostics<-startMessage:default:}
 			emit(helperEvent{Type:"guard_diagnostic",GuardDiagnostics:[]string{startMessage}})
 			go func(rules []processguard.Rule) {
 				err := processguard.WatchWithStatus(guardCtx, rules, func(message string) {
