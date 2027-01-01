@@ -405,6 +405,7 @@ func serveHelper(conn net.Conn, eventConn net.Conn) error {
 				guardCancel = nil
 			}
 		case "process_status":
+			if err := enableDebugPrivilege(); err != nil { res.OK=false; res.Error=err.Error(); break }
 			if req.PID == 0 || strings.TrimSpace(req.Path) == "" || req.CreationTime == 0 { res.OK=false; res.Error="目标进程身份参数无效"; break }
 			h, _, openErr := kernel32.NewProc("OpenProcess").Call(0x00100000|0x1000, 0, uintptr(req.PID))
 			if h == 0 { if errno, ok := openErr.(syscall.Errno); ok && errno == 87 { res.Running=false; break }; res.OK=false; res.Error=fmt.Sprintf("检查目标进程失败: %v",openErr); break }
@@ -604,7 +605,7 @@ func dispatchHelperEvent(event helperEvent){
 		case "monitor": for _,v:=range event.Events{if h.process!=nil{h.process(v)}}
 		case "guard_process":
 			for _,v:=range event.GuardEvents{
-				if h.diagnostic!=nil{h.diagnostic(fmt.Sprintf("主程序收到进程存在监控结果：%s PID=%d ParentPID=%d Path=%s CreationTime=%d",v.Name,v.PID,v.ParentPID,v.Path,v.CreationTime))}
+				if h.diagnostic!=nil{h.diagnostic(fmt.Sprintf("主程序收到进程生命周期事件：%s PID=%d ParentPID=%d Path=%s CreationTime=%d",v.Name,v.PID,v.ParentPID,v.Path,v.CreationTime))}
 				if h.guardProcess!=nil{h.guardProcess(v)}
 			}
 		case "guard_diagnostic": for _,v:=range event.GuardDiagnostics{if h.diagnostic!=nil{h.diagnostic(v)}}
