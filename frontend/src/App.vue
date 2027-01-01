@@ -50,7 +50,11 @@ function applyMonitorUpdate(update:MonitorUpdate){
  if(update.state){monitorStatus.value.state=update.state;monitorStatus.value.error=update.error||""}
  if(!update.event){syncMonitorDerivedState();return}
  if(update.sequence<=monitorLastSequence)return;
- if(update.sequence!==monitorLastSequence+1){monitorNeedsResync=true;return}
+ if(update.sequence!==monitorLastSequence+1){
+  if(monitorSnapshotLoading)monitorNeedsResync=true;
+  else void refreshMonitor();
+  return;
+ }
  monitorLastSequence=update.sequence;
  monitorStatus.value.sequence=update.sequence;
  monitorStatus.value.events=[...(monitorStatus.value.events||[]),update.event].slice(-200);
