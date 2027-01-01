@@ -473,7 +473,7 @@ func WatchWithStatus(ctx context.Context, rules []Rule, onReady func(string), on
 	}()
 
 	if onReady != nil {
-		onReady(fmt.Sprintf("进程存在状态轮询已启动；规则进程名：%s；检查间隔：10 秒", strings.Join(ruleNames(rules), ", ")))
+		onReady(fmt.Sprintf("进程存在状态轮询已启动；规则完整路径：%s；检查间隔：10 秒", strings.Join(rulePaths(rules), ", ")))
 	}
 
 	scan := func() error {
