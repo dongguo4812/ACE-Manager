@@ -63,7 +63,8 @@ type eventHandlers struct {
 	process func(processwatch.Event)
 	guardProcess func(processguard.Process)
 	diagnostic func(string)
-	onError func(error)
+	monitorError func(error)
+	guardError func(error)
 }
 var eventSubscribers = struct {
 	mu sync.RWMutex
@@ -596,7 +597,7 @@ func dispatchHelperEvent(event helperEvent){
 		case "guard_diagnostic": for _,v:=range event.GuardDiagnostics{if h.diagnostic!=nil{h.diagnostic(v)}}
 		case "guard_error":
 			for _,v:=range event.GuardDiagnostics{if h.diagnostic!=nil{h.diagnostic(v)}}
-			if h.onError!=nil&&event.GuardError!=""{h.onError(errors.New(event.GuardError))}
+			if h.guardError!=nil&&event.GuardError!=""{h.guardError(errors.New(event.GuardError))}
 		}
 	}
 }
@@ -610,7 +611,11 @@ func readHelperEvents(c *connection,conn net.Conn,reader *bufio.Reader){
 			items:=make([]eventHandlers,0,len(eventSubscribers.items))
 			for _,h:=range eventSubscribers.items{items=append(items,h)}
 			eventSubscribers.mu.RUnlock()
-			for _,h:=range items{if h.onError!=nil{h.onError(fmt.Errorf("管理员辅助事件通道断开: %w",err))}}
+			for _,h:=range items{
+				channelErr:=fmt.Errorf("管理员辅助事件通道断开: %w",err)
+				if h.monitorError!=nil{h.monitorError(channelErr)}
+				if h.guardError!=nil{h.guardError(channelErr)}
+			}
 			_=conn.Close();return
 		}
 		dispatchHelperEvent(event)
@@ -657,7 +662,7 @@ func (c *connection) call(req request) (response, error) {
 
 // StartProcessMonitor 通过独立事件连接接收管理员辅助进程推送的 WMI 事件。
 func StartProcessMonitor(ctx context.Context,onEvent func(processwatch.Event),onError func(error))(func(),error){
-	id:=registerEventHandlers(eventHandlers{process:onEvent,onError:onError})
+	id:=registerEventHandlers(eventHandlers{process:onEvent,monitorError:onError})
 	res,err:=invoke(request{Command:"monitor_start"})
 	if err!=nil{unregisterEventHandlers(id);return nil,fmt.Errorf("启动管理员 WMI 监听失败: %w",err)}
 	if !res.OK{unregisterEventHandlers(id);return nil,fmt.Errorf("启动管理员 WMI 监听失败: %s",res.Error)}
@@ -670,7 +675,7 @@ func StartProcessMonitor(ctx context.Context,onEvent func(processwatch.Event),on
 
 // StartProcessGuardMonitor 通过独立事件连接接收管理员辅助进程推送的进程限制事件。
 func StartProcessGuardMonitor(ctx context.Context,rules []processguard.Rule,onProcess func(processguard.Process),onDiagnostic func(string),onError func(error))(func(),error){
-	id:=registerEventHandlers(eventHandlers{guardProcess:onProcess,diagnostic:onDiagnostic,onError:onError})
+	id:=registerEventHandlers(eventHandlers{guardProcess:onProcess,diagnostic:onDiagnostic,guardError:onError})
 	res,err:=invoke(request{Command:"guard_start",Rules:rules})
 	if err!=nil{unregisterEventHandlers(id);return nil,fmt.Errorf("启动管理员进程存在状态监控失败: %w",err)}
 	if !res.OK{unregisterEventHandlers(id);return nil,fmt.Errorf("启动管理员进程拦截监听失败: %s",res.Error)}
