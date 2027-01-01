@@ -475,12 +475,15 @@ func WatchWithStatus(ctx context.Context, rules []Rule, onReady func(string), on
 			scanner = opened
 		}
 	}
-	if scanner != nil {
-		defer scanner.Close()
-	}
-	if comInitialized {
-		defer ole.CoUninitialize()
-	}
+	defer func() {
+		// Release WMI COM objects before uninitializing the apartment.
+		if scanner != nil {
+			scanner.Close()
+		}
+		if comInitialized {
+			ole.CoUninitialize()
+		}
+	}()
 
 	if onReady != nil {
 		onReady(fmt.Sprintf("进程存在状态轮询已启动；规则进程名：%s；检查间隔：10 秒", strings.Join(ruleNames(rules), ", ")))
