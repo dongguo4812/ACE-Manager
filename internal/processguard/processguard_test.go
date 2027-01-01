@@ -97,3 +97,17 @@ func TestGuardStopWaitsForWatcherBeforeRestart(t *testing.T) {
 	}
 	guard.Stop()
 }
+
+func TestIsDifferentProcessInstanceForStopEvent(t *testing.T) {
+	cached := Process{PID: 15588, CreationTime: 12345}
+
+	if isDifferentProcessInstance(cached, 12345) {
+		t.Fatal("same creation time must not suppress the matching stop event")
+	}
+	if !isDifferentProcessInstance(cached, 67890) {
+		t.Fatal("a different creation time must identify PID reuse")
+	}
+	if isDifferentProcessInstance(cached, 0) {
+		t.Fatal("an unavailable creation time must not suppress the authoritative stop event")
+	}
+}
