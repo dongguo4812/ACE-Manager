@@ -439,11 +439,11 @@ func (s *UpdateService) downloadAndVerify(ctx context.Context, destination strin
 	s.progressTotal.Store(s.asset.Size)
 	s.progressStartedAt.Store(time.Now().UnixNano())
 	s.progressStage.Store("downloading")
-
-	partialPath := destination + ".part"
 	candidates, probeErr := s.fastestDownloadCandidates(ctx, s.asset.BrowserDownloadURL)
-	if probeErr != nil && logger := s.log(); logger != nil {
-		logger.Warn("update source speed test failed; trying configured sources in order", "error", probeErr)
+	if probeErr != nil {
+		if logger := s.log(); logger != nil {
+			logger.Warn("update source speed test failed; trying configured sources in order", "error", probeErr)
+		}
 	}
 	if len(candidates) == 0 {
 		return fmt.Errorf("没有可用的更新下载源：%w", probeErr)
@@ -521,7 +521,7 @@ func (s *UpdateService) downloadAndVerify(ctx context.Context, destination strin
 		return nil
 	}
 	_ = os.Remove(partialPath)
-	return fmt.Errorf("所有更新下载源均失败或未通过校验：%s", strings.Join(failures, "；"))	return nil
+	return fmt.Errorf("所有更新下载源均失败或未通过校验：%s", strings.Join(failures, "；"))
 }
 
 
@@ -595,10 +595,12 @@ func (s *UpdateService) fastestDownloadCandidates(parent context.Context, rawURL
 	wg.Wait()
 	close(results)
 	var responsive []updateDownloadCandidate
+	var unresponsive []updateDownloadCandidate
 	var failures []string
 	for result := range results {
 		if result.err != nil {
 			failures = append(failures, result.candidate.name+": "+result.err.Error())
+			unresponsive = append(unresponsive, result.candidate)
 			continue
 		}
 		responsive = append(responsive, result.candidate)
@@ -609,6 +611,7 @@ func (s *UpdateService) fastestDownloadCandidates(parent context.Context, rawURL
 		return candidates, fmt.Errorf("所有下载源测速均失败：%s", strings.Join(failures, "；"))
 	}
 	sort.SliceStable(responsive, func(i, j int) bool { return responsive[i].speed > responsive[j].speed })
+	responsive = append(responsive, unresponsive...)
 	if logger := s.log(); logger != nil {
 		for _, candidate := range responsive {
 			logger.Info("update source speed test completed", "source", candidate.name, "bytes_per_second", candidate.speed)
