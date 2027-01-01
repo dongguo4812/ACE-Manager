@@ -391,8 +391,7 @@ func serveHelper(conn net.Conn, eventConn net.Conn) error {
 				err := processguard.WatchWithStatus(guardCtx, rules, func(message string) {
 					emit(helperEvent{Type:"guard_diagnostic",GuardDiagnostics:[]string{message}})
 				}, func(p processguard.Process) {
-					// Never silently discard a process-start event: wait for the next poll,
-					// unless the watcher is being stopped.
+					// Forward both process-start and process-exit events to the desktop process.
 					emit(helperEvent{Type:"guard_process",GuardEvents:[]processguard.Process{p}})
 				})
 				if err != nil && guardCtx.Err() == nil {
