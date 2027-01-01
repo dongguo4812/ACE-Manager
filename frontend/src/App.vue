@@ -19,20 +19,21 @@ const guardProcesses=ref<GuardProcess[]>([]),selectedGuardPids=ref<number[]>([])
 const guardChildPids=computed(()=>new Set(guardProcesses.value.map(p=>p.parentPid))),visibleGuardProcesses=computed(()=>{const collapsed=new Set(collapsedGuardPids.value),visible:GuardProcess[]=[];let hiddenDepth=-1;for(const p of guardProcesses.value){const depth=p.depth||0;if(hiddenDepth>=0){if(depth>hiddenDepth)continue;hiddenDepth=-1}visible.push(p);if(collapsed.has(p.pid))hiddenDepth=depth}return visible});
 const activePage=ref<PageKey>("overview"),retentionDays=ref(30),logDirectory=ref(""),autoStartMonitor=ref(false),launchAtLogin=ref(false),minimizeToTray=ref(false),generalSettingsLoaded=ref(false),saving=ref(false),settingsMessage=ref(""),settingsError=ref(false),customRoot=ref(""),scanRoots=ref<string[]>([]),scanStatus=ref<ScanStatus|null>(null),scanError=ref("");
 const priorityMeasurements=ref<ACEProcessPriority[]>([]),priorityError=ref(""),priorityLoading=ref(false),priorityBusyPid=ref(0),priorityMessage=ref("");
-const currentAppVersion=ref(""),updateInfo=ref<UpdateInfo|null>(null),updateChecking=ref(false),updateInstalling=ref(false),updateError=ref(""),updateCheckedAt=ref(""),updateProgress=ref<UpdateProgress>({stage:"idle",percentage:0,downloaded:0,total:0,speed:0});let updatePollHandle:ReturnType<typeof setInterval>|undefined;const scanning=computed(()=>scanStatus.value?.state==="running");const monitorStatus=ref<MonitorStatus>({state:"stopped",startedAt:"",sequence:0,events:[],activeProcesses:[],error:""});let pollHandle:ReturnType<typeof setInterval>|undefined;let guardPollHandle:ReturnType<typeof setInterval>|undefined;let monitorLastSequence=0;let monitorSnapshotLoading=false;let monitorNeedsResync=false;let monitorRefreshInFlight:Promise<void>|null=null;let pendingMonitorUpdates:MonitorUpdate[]=[];let monitorEventUnsubscribe:(()=>void)|undefined;
+const currentAppVersion=ref(""),updateInfo=ref<UpdateInfo|null>(null),updateChecking=ref(false),updateInstalling=ref(false),updateError=ref(""),updateCheckedAt=ref(""),updateProgress=ref<UpdateProgress>({stage:"idle",percentage:0,downloaded:0,total:0,speed:0});let updatePollHandle:ReturnType<typeof setInterval>|undefined;const scanning=computed(()=>scanStatus.value?.state==="running");const monitorStatus=ref<MonitorStatus>({state:"stopped",startedAt:"",sequence:0,events:[],activeProcesses:[],error:""});let pollHandle:ReturnType<typeof setInterval>|undefined;let guardEventUnsubscribe:(()=>void)|undefined;let monitorLastSequence=0;let monitorSnapshotLoading=false;let monitorNeedsResync=false;let monitorRefreshInFlight:Promise<void>|null=null;let pendingMonitorUpdates:MonitorUpdate[]=[];let monitorEventUnsubscribe:(()=>void)|undefined;
 const pageTitle=computed(()=>({overview:"运行概览",instances:"ACE 实例",monitor:"进程监控",optimizer:"进程优化",guard:"进程启动限制",settings:"设置"}[activePage.value]));
 const monitorButtonLabel=computed(()=>monitorStatus.value.state==="running"?"停止监控":"启动监控");
 const monitorButtonDisabled=computed(()=>monitorStatus.value.state==="starting"||monitorStatus.value.state==="stopping");
 const navItems:{key:PageKey;label:string;icon:string;hint?:string}[]=[{key:"overview",label:"概览",icon:"◫"},{key:"instances",label:"ACE 实例",icon:"▣"},{key:"monitor",label:"进程监控",icon:"⌁"},{key:"optimizer",label:"进程优化",icon:"◈"},{key:"guard",label:"进程启动限制",icon:"⊘"},{key:"settings",label:"设置",icon:"⚙"}];
 onMounted(async()=>{
  monitorEventUnsubscribe=Events.On("process-monitor:update",(message:any)=>handleMonitorUpdate(message.data as MonitorUpdate));
+ guardEventUnsubscribe=Events.On("process-guard:update",(message:any)=>{guardStatus.value=message.data as GuardStatus});
  try{currentAppVersion.value=await Service.GetAppVersion();const s=await Service.GetLogSettings();retentionDays.value=s.retentionDays;logDirectory.value=s.logDirectory;autoStartMonitor.value=s.autoStartMonitor;launchAtLogin.value=s.launchAtLogin;minimizeToTray.value=s.minimizeToTray;generalSettingsLoaded.value=true;if(autoStartMonitor.value)await startMonitor();await refreshGuardStatus()}catch(e){generalSettingsLoaded.value=true;console.error("加载应用设置失败",e)}
 });
-onUnmounted(()=>{monitorEventUnsubscribe?.();if(pollHandle)clearInterval(pollHandle);if(guardPollHandle)clearInterval(guardPollHandle);if(updatePollHandle)clearInterval(updatePollHandle)});
+onUnmounted(()=>{monitorEventUnsubscribe?.();if(pollHandle)clearInterval(pollHandle);guardEventUnsubscribe?.();if(updatePollHandle)clearInterval(updatePollHandle)});
 watch(activePage,page=>{
  if(page==="optimizer"&&monitorStatus.value.state==="running")void refreshPriorities();
  if(page==="instances"||page==="monitor"||page==="optimizer")void refreshMonitor();
- if(page==="guard")void refreshGuardStatus();else syncGuardPolling();
+ if(page==="guard")void refreshGuardStatus();
 });
 function addScanRoot(){const v=customRoot.value.trim();if(v&&!scanRoots.value.some(x=>x.toLowerCase()===v.toLowerCase()))scanRoots.value.push(v);customRoot.value=""}
 function removeScanRoot(v:string){scanRoots.value=scanRoots.value.filter(x=>x!==v)}
@@ -134,12 +135,7 @@ async function refreshPriorities(){
  catch(e){priorityError.value=String(e);priorityMeasurements.value=[]}
  finally{priorityLoading.value=false}
 }
-function syncGuardPolling(){
- const shouldPoll=activePage.value==="guard"&&(guardStatus.value.enabled||guardStatus.value.watching);
- if(shouldPoll&&!guardPollHandle)guardPollHandle=setInterval(()=>void refreshGuardStatus(),1000);
- else if(!shouldPoll&&guardPollHandle){clearInterval(guardPollHandle);guardPollHandle=undefined}
-}
-async function refreshGuardStatus(){try{guardStatus.value=await Service.GetProcessGuardStatus();syncGuardPolling()}catch(e){guardError.value=String(e)}}
+async function refreshGuardStatus(){try{guardStatus.value=await Service.GetProcessGuardStatus()}catch(e){guardError.value=String(e)}}
 async function scanGuardProcesses(){guardScanning.value=true;guardError.value="";guardMessage.value="";selectedGuardPids.value=[];collapsedGuardPids.value=[];try{guardProcesses.value=arrangeGuardTree(await Service.ScanGuardProcesses());guardMessage.value="扫描完成，共发现 "+guardProcesses.value.length+" 个进程。"}catch(e){guardError.value=String(e)}finally{guardScanning.value=false}}
 function arrangeGuardTree(items:GuardProcess[]){const byParent=new Map<number,GuardProcess[]>();const byPid=new Map(items.map(p=>[p.pid,p]));for(const p of items){const list=byParent.get(p.parentPid)||[];list.push(p);byParent.set(p.parentPid,list)}for(const list of byParent.values())list.sort((a,b)=>a.name.localeCompare(b.name));const out:GuardProcess[]=[];const seen=new Set<number>();const visit=(p:GuardProcess,depth:number)=>{if(seen.has(p.pid))return;seen.add(p.pid);out.push({...p,depth});for(const child of byParent.get(p.pid)||[])visit(child,depth+1)};const roots=items.filter(p=>!byPid.has(p.parentPid));roots.sort((a,b)=>a.name.localeCompare(b.name));for(const p of roots)visit(p,0);for(const p of items)visit(p,0);return out}
 function guardHasChildren(pid:number){return guardChildPids.value.has(pid)}
