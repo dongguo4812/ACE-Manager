@@ -12,7 +12,6 @@ import (
 	"fmt"
 	"net"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -218,15 +217,93 @@ func resolveGameACEExecutable(riotPath, parentPath string) (string, error) {
 	return "", fmt.Errorf("无法从 RiotClientServices.exe 或其父进程路径定位 %s；请确认 Riot 客户端位于游戏安装目录内，且游戏盘 ACE 文件存在", gameACERelativePath)
 }
 
-// launchGameACE 启动由本次 Riot 进程路径动态解析出的游戏目录 ACE。
+type startupInfoEx struct {
+	StartupInfo syscall.StartupInfo
+	AttributeList uintptr
+}
+
+type processInformation struct {
+	Process uintptr
+	Thread uintptr
+	ProcessID uint32
+	ThreadID uint32
+}
+
+// launchGameACE 使用 Windows Shell 桌面进程作为真实父进程创建游戏 ACE，
+// 同时沿用管理员 Helper 的主令牌，避免 SGuard64.exe 被归入 ACE Manager 进程组。
 func launchGameACE(executable string) error {
 	info, err := os.Stat(executable)
 	if err != nil { return fmt.Errorf("目标文件不可访问: %w", err) }
 	if !info.Mode().IsRegular() { return fmt.Errorf("目标路径不是普通文件") }
-	cmd := exec.Command(executable)
-	cmd.Dir = filepath.Dir(executable)
-	if err := cmd.Start(); err != nil { return fmt.Errorf("创建 ACE 进程失败: %w", err) }
-	_ = cmd.Process.Release()
+
+	user32 := syscall.NewLazyDLL("user32.dll")
+	getShellWindow := user32.NewProc("GetShellWindow")
+	getWindowThreadProcessID := user32.NewProc("GetWindowThreadProcessId")
+	shellWindow, _, _ := getShellWindow.Call()
+	if shellWindow == 0 { return fmt.Errorf("无法获取 Windows 桌面 Shell 窗口") }
+	var shellPID uint32
+	if threadID, _, _ := getWindowThreadProcessID.Call(shellWindow, uintptr(unsafe.Pointer(&shellPID))); threadID == 0 || shellPID == 0 {
+		return fmt.Errorf("无法获取 Windows 桌面 Shell 进程")
+	}
+
+	openProcess := kernel32.NewProc("OpenProcess")
+	parentHandle, _, openErr := openProcess.Call(0x0080, 0, uintptr(shellPID)) // PROCESS_CREATE_PROCESS
+	if parentHandle == 0 { return fmt.Errorf("打开 Windows 桌面 Shell 进程失败: %w", openErr) }
+	defer procCloseHandle.Call(parentHandle)
+
+	kernel := syscall.NewLazyDLL("kernel32.dll")
+	initializeAttributes := kernel.NewProc("InitializeProcThreadAttributeList")
+	updateAttribute := kernel.NewProc("UpdateProcThreadAttribute")
+	deleteAttributes := kernel.NewProc("DeleteProcThreadAttributeList")
+	var attributeSize uintptr
+	initializeAttributes.Call(0, 1, 0, uintptr(unsafe.Pointer(&attributeSize)))
+	if attributeSize == 0 { return fmt.Errorf("获取进程属性列表大小失败") }
+	attributeBuffer := make([]byte, attributeSize)
+	attributeList := uintptr(unsafe.Pointer(&attributeBuffer[0]))
+	if ok, _, callErr := initializeAttributes.Call(attributeList, 1, 0, uintptr(unsafe.Pointer(&attributeSize))); ok == 0 {
+		return fmt.Errorf("初始化进程属性列表失败: %w", callErr)
+	}
+	defer deleteAttributes.Call(attributeList)
+	parentValue := parentHandle
+	if ok, _, callErr := updateAttribute.Call(attributeList, 0, 0x00020000, uintptr(unsafe.Pointer(&parentValue)), unsafe.Sizeof(parentValue), 0, 0); ok == 0 {
+		return fmt.Errorf("设置 ACE 独立父进程失败: %w", callErr)
+	}
+
+	currentProcess, _, _ := kernel.NewProc("GetCurrentProcess").Call()
+	advapi := syscall.NewLazyDLL("advapi32.dll")
+	openProcessToken := advapi.NewProc("OpenProcessToken")
+	var token uintptr
+	if ok, _, callErr := openProcessToken.Call(currentProcess, 0x0001|0x0002|0x0008, uintptr(unsafe.Pointer(&token))); ok == 0 {
+		return fmt.Errorf("读取管理员 Helper 令牌失败: %w", callErr)
+	}
+	defer procCloseHandle.Call(token)
+
+	createProcessAsUser := advapi.NewProc("CreateProcessAsUserW")
+	applicationName, err := syscall.UTF16PtrFromString(executable)
+	if err != nil { return err }
+	commandLine, err := syscall.UTF16FromString(syscall.EscapeArg(executable))
+	if err != nil { return err }
+	workingDirectory, err := syscall.UTF16PtrFromString(filepath.Dir(executable))
+	if err != nil { return err }
+	startup := startupInfoEx{}
+	startup.StartupInfo.Cb = uint32(unsafe.Sizeof(startup))
+	startup.AttributeList = attributeList
+	var process processInformation
+	const extendedStartupInfoPresent = 0x00080000
+	ok, _, createErr := createProcessAsUser.Call(
+		token,
+		uintptr(unsafe.Pointer(applicationName)),
+		uintptr(unsafe.Pointer(&commandLine[0])),
+		0, 0, 0,
+		extendedStartupInfoPresent,
+		0,
+		uintptr(unsafe.Pointer(workingDirectory)),
+		uintptr(unsafe.Pointer(&startup)),
+		uintptr(unsafe.Pointer(&process)),
+	)
+	if ok == 0 { return fmt.Errorf("通过 Windows 桌面 Shell 独立启动 ACE 失败: %w", createErr) }
+	if process.Thread != 0 { procCloseHandle.Call(process.Thread) }
+	if process.Process != 0 { procCloseHandle.Call(process.Process) }
 	return nil
 }
 
