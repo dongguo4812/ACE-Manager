@@ -171,8 +171,8 @@ func buildWMIProcessQuery(filter map[string]struct{}) (string, error) {
 	for _, name := range names {
 		// WQL treats backslash as its escape character, including inside
 		// single-quoted string literals.
-		name = strings.ReplaceAll(name, `\\`, `\\\\`)
-		name = strings.ReplaceAll(name, `'`, `\\'`)
+		name = strings.ReplaceAll(name, "\\", "\\\\")
+		name = strings.ReplaceAll(name, "'", "\\'")
 		conditions = append(conditions, "Name = '"+name+"'")
 	}
 	return base + " WHERE (" + strings.Join(conditions, " OR ") + ")", nil
