@@ -100,7 +100,6 @@ func scanNativeProcesses(filter map[string]struct{}) ([]Process, error) {
 	defer runtime.KeepAlive(buffer)
 
 	base := uintptr(unsafe.Pointer(&buffer[0]))
-	end := base + uintptr(len(buffer))
 	headerSize := unsafe.Sizeof(pgSystemProcessInformation{})
 	out := make([]Process, 0, 256)
 	pathBuffer := make([]uint16, 32768)
@@ -150,7 +149,7 @@ func buildWMIProcessQuery(filter map[string]struct{}) (string, error) {
 			names = append(names, name)
 		}
 	}
-	if len(pathFilter) == 0 {
+	if len(names) == 0 {
 		return "", nil
 	}
 	sort.Strings(names)
