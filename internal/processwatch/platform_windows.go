@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 	"unsafe"
@@ -65,13 +66,83 @@ var targetProcessNames = map[string]struct{}{
 	"sguardsvc64.exe": {},
 }
 
+type eventCallbackQueue struct {
+	mu     sync.Mutex
+	cond   *sync.Cond
+	items  []func()
+	closed bool
+	done   chan struct{}
+}
+
+func newEventCallbackQueue() *eventCallbackQueue {
+	q := &eventCallbackQueue{done: make(chan struct{})}
+	q.cond = sync.NewCond(&q.mu)
+	go q.run()
+	return q
+}
+
+func (q *eventCallbackQueue) enqueue(callback func()) {
+	if callback == nil {
+		return
+	}
+	q.mu.Lock()
+	if !q.closed {
+		q.items = append(q.items, callback)
+		q.cond.Signal()
+	}
+	q.mu.Unlock()
+}
+
+func (q *eventCallbackQueue) run() {
+	defer close(q.done)
+	for {
+		q.mu.Lock()
+		for len(q.items) == 0 && !q.closed {
+			q.cond.Wait()
+		}
+		if len(q.items) == 0 && q.closed {
+			q.mu.Unlock()
+			return
+		}
+		callback := q.items[0]
+		q.items[0] = nil
+		q.items = q.items[1:]
+		q.mu.Unlock()
+		callback()
+	}
+}
+
+func (q *eventCallbackQueue) closeAndWait() {
+	q.mu.Lock()
+	q.closed = true
+	q.cond.Broadcast()
+	q.mu.Unlock()
+	<-q.done
+}
+
 func startPlatformMonitor(ctx context.Context, onEvent func(Event), onError func(error)) (func(), error) {
 	monitorCtx, cancel := context.WithCancel(ctx)
 	ready := make(chan error, 1)
 	done := make(chan struct{})
+	callbacks := newEventCallbackQueue()
+	dispatchEvent := func(event Event) {
+		callbacks.enqueue(func() {
+			if onEvent != nil {
+				onEvent(event)
+			}
+		})
+	}
+	dispatchError := func(err error) {
+		callbacks.enqueue(func() {
+			if onError != nil {
+				onError(err)
+			}
+		})
+	}
 	go func() {
 		defer close(done)
-		runNativeWMIMonitor(monitorCtx, onEvent, onError, ready)
+		runNativeWMIMonitor(monitorCtx, dispatchEvent, dispatchError, ready)
+		callbacks.closeAndWait()
 	}()
 	select {
 	case err := <-ready:
